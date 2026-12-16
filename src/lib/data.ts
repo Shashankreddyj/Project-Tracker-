@@ -1,7 +1,7 @@
 'use client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { must, supabase } from './supabase'
-import type { AuditRow, DevItemRow, Member, Milestone, ModuleRow, Notification, ProjectRow } from './types'
+import type { StandardModule, AuditRow, DevItemRow, Member, Milestone, ModuleRow, Notification, ProjectRow } from './types'
 
 export const useProjects = () => useQuery({
   queryKey: ['projects'],
@@ -70,3 +70,8 @@ export function useRefreshAll() {
   const qc = useQueryClient()
   return () => qc.invalidateQueries()
 }
+
+export const useCatalogue = () => useQuery({
+  queryKey: ['catalogue'],
+  queryFn: async () => must(await supabase.from('standard_modules').select('*').order('sort_order').limit(1000)) as StandardModule[],
+})

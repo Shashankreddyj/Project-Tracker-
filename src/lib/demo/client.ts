@@ -7,6 +7,8 @@ import { STUB_SQL } from './stub'
 const DB_NAME = 'project-tracker-demo'
 const SESSION_KEY = 'demo-session'
 const SEED_FLAG = 'demo-seed-done'
+const SCHEMA_V = 'demo-schema-v'
+const SCHEMA_VERSION = '3' // bump when supabase/schema.sql changes: existing browser databases are upgraded in place
 export const DEMO_EMAIL = 'demo@leads.dev'
 export const DEMO_PASSWORD = 'DemoPass#2027'
 type Res = { data: unknown; error: { message: string; code?: string } | null; count?: number | null }
@@ -25,11 +27,18 @@ export function getDb(): Promise<PGlite> {
     })
     await db.waitReady
     const has = await db.query<{ r: string | null }>(`select to_regclass('public.projects')::text as r`)
+    let fresh = false
     if (!has.rows[0].r) {
+      fresh = true
       await db.exec(STUB_SQL)
       const sql = await (await fetch(`${BASE_PATH}/demo-schema.sql`)).text()
       if (!sql.includes('create table if not exists public.projects')) throw new Error('demo-schema.sql missing. Run "npm run dev:demo".')
       await db.exec(sql)
+    }
+    // Upgrade an existing browser database to the current schema (the schema file is idempotent).
+    if (fresh || localStorage.getItem(SCHEMA_V) !== SCHEMA_VERSION) {
+      if (!fresh) { const sql = await (await fetch(`${BASE_PATH}/demo-schema.sql`)).text(); await db.exec(sql) }
+      localStorage.setItem(SCHEMA_V, SCHEMA_VERSION)
     }
     // Ready-made first account (becomes System Administrator) so the demo can be signed into immediately.
     const n = await db.query<{ n: number }>(`select count(*)::int as n from auth.users`)
@@ -45,6 +54,13 @@ export function getDb(): Promise<PGlite> {
       const r = await fetch(`${BASE_PATH}/demo-seed.sql`).catch(() => null)
       const sql = r?.ok ? await r.text() : ''
       if (sql.startsWith('--')) { await db.exec(sql); localStorage.setItem(SEED_FLAG, '1') }
+    }
+    // Matrix catalogue + industry verticals for the imported projects (optional private file).
+    const cat = await db.query<{ n: number }>(`select count(*)::int as n from public.standard_modules`)
+    if (cat.rows[0].n === 0) {
+      const r2 = await fetch(`${BASE_PATH}/demo-seed2.sql`).catch(() => null)
+      const sql2 = r2?.ok ? await r2.text() : ''
+      if (sql2.startsWith('--')) await db.exec(sql2)
     }
     return db
   })()

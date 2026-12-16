@@ -1,180 +1,406 @@
 'use client'
 import Link from 'next/link'
-import { Suspense, useEffect, useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Download, Maximize2, Minimize2, Search, ZoomIn } from 'lucide-react'
-import { useModules, useProjects } from '@/lib/data'
-import { useUrlFilters } from '@/components/Filters'
-import { Badge, Button, Empty, ErrorBox, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
-import { cn, exportRows } from '@/lib/utils'
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Bot, Building2, Check, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Clock, Download, Grid3x3, Maximize2, Minimize2, Search, Smartphone, X } from 'lucide-react'
+import { useCatalogue, useModules, useProjects } from '@/lib/data'
+import { PLATFORM, TO_CONFIRM, VERTICALS } from '@/lib/verticals'
 import type { ModuleRow, ProjectRow } from '@/lib/types'
+import { Button, ErrorBox, Spinner } from '@/components/ui'
+import { cn, exportRows } from '@/lib/utils'
 
-const UNGROUPED = 'Other / unassigned industry'
-const NO_CAT = 'Uncategorised modules'
+/* ------------------------------------------------------------------ model */
+interface CatMod { n: string; old: { n: string; c: string; w: string; u: number }[] }
+interface Cat { n: string; mods: CatMod[] }
+interface PRow {
+  pid: string; id: string; client: string; sys: string; ind: string; v: string; conf: boolean; desc: string; flow: string
+  mods: Set<string>; subs: Record<string, ModuleRow[]>; orig: number; mob: boolean; ai: boolean
+}
+type Sel = null | { list: 'projects' | 'modules' | 'cats' | 'verts' } | { p: string; m: string | null } | { pf: 'mob' | 'ai' } | { mod: string }
 
-/**
- * Live Project x Standard-module matrix. Everything is derived from the current data:
- * a new project becomes a row, a new module (with its Standard module, or its own name) ticks/creates a column.
- */
-function Inner() {
-  const projects = useProjects(); const modules = useModules()
-  const { values: v, set } = useUrlFilters(['q', 'industry', 'cat', 'status'])
-  const [collapsedInd, setCollapsedInd] = useState<Record<string, boolean>>({})
-  const [collapsedCat, setCollapsedCat] = useState<Record<string, boolean>>({})
-  const [full, setFull] = useState(false)
-  const [zoom, setZoom] = useState(100)
-  const [detail, setDetail] = useState<{ project: ProjectRow; col: string; mods: ModuleRow[] } | null>(null)
+const OTHER = 'Other modules (not in the catalogue)'
+const strip = (s: string) => s.replace(/^\d+\s+/, '').trim().toLowerCase()
+const store = {
+  get<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d } catch { return d } },
+  set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* ignore */ } },
+}
+const PFN: string[] = PLATFORM.map((x) => x.n)
 
-  useEffect(() => {
-    if (!full) return
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && setFull(false)
-    window.addEventListener('keydown', h); document.body.style.overflow = 'hidden'
-    return () => { window.removeEventListener('keydown', h); document.body.style.overflow = '' }
-  }, [full])
-
-  const model = useMemo(() => {
-    const ps = (projects.data ?? []).filter((p) => !p.archived_at)
-    const ms = (modules.data ?? []).filter((m) => !m.archived_at && (!v.status || m.status === v.status))
-    const colKey = (m: ModuleRow) => (m.standard_module?.trim() || m.name.trim())
-    // columns: category -> standard module names (only those in use)
-    const cols = new Map<string, Set<string>>()
-    const cell = new Map<string, ModuleRow[]>() // `${projectId}|${col}`
-    for (const m of ms) {
-      const cat = m.category?.trim() || NO_CAT
-      const c = colKey(m)
-      if (!cols.has(cat)) cols.set(cat, new Set())
-      cols.get(cat)!.add(c)
-      const k = `${m.project_id}|${c}`
-      cell.set(k, [...(cell.get(k) ?? []), m])
-    }
-    const catList = [...cols.keys()].sort((a, b) => (a === NO_CAT ? 1 : b === NO_CAT ? -1 : a.localeCompare(b)))
-    const catCols = catList.map((cat) => ({ cat, cols: [...cols.get(cat)!].sort((a, b) => a.localeCompare(b)) }))
-    const industries = new Map<string, ProjectRow[]>()
-    for (const p of ps) {
-      const ind = p.category?.trim() || UNGROUPED
-      industries.set(ind, [...(industries.get(ind) ?? []), p])
-    }
-    return { ps, ms, catCols, cell, industries: [...industries.entries()].sort(([a], [b]) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b))) }
-  }, [projects.data, modules.data, v.status])
-
-  const q = v.q.toLowerCase()
-  const visibleCats = model.catCols.filter((c) => !v.cat || c.cat === v.cat)
-    .map((c) => ({ ...c, cols: c.cols.filter((x) => !q || x.toLowerCase().includes(q) || c.cat.toLowerCase().includes(q) || /* keep columns when searching a project */ model.ps.some((p) => `${p.project_code} ${p.name} ${p.client_or_unit ?? ''}`.toLowerCase().includes(q))) }))
-    .filter((c) => c.cols.length)
-  const shownCols = visibleCats.flatMap((c) => (collapsedCat[c.cat] ? [] : c.cols.map((x) => ({ cat: c.cat, name: x }))))
-  const projMatch = (p: ProjectRow) => !q || `${p.project_code} ${p.name} ${p.client_or_unit ?? ''} ${p.category ?? ''}`.toLowerCase().includes(q) || shownCols.some((c) => c.name.toLowerCase().includes(q) && model.cell.has(`${p.id}|${c.name}`))
-  const groups = model.industries.filter(([ind]) => !v.industry || ind === v.industry).map(([ind, ps]) => [ind, ps.filter(projMatch)] as [string, ProjectRow[]]).filter(([, ps]) => ps.length)
-  const visibleProjects = groups.flatMap(([, ps]) => ps)
-  const tickCount = (p: ProjectRow, cols = visibleCats.flatMap((c) => c.cols)) => cols.filter((c) => model.cell.has(`${p.id}|${c}`)).length
-  const usage = (col: string, ps = visibleProjects) => ps.filter((p) => model.cell.has(`${p.id}|${col}`)).length
-  const totalTicks = visibleProjects.reduce((a, p) => a + tickCount(p), 0)
-  const allIndustries = model.industries.map(([i]) => i)
-
-  function exp(kind: 'csv' | 'xlsx') {
-    const cols = visibleCats.flatMap((c) => c.cols.map((x) => ({ cat: c.cat, name: x })))
-    exportRows('module-matrix', visibleProjects.map((p) => {
-      const r: Record<string, unknown> = { Industry: p.category ?? UNGROUPED, Project: `${p.project_code} ${p.name}`, 'Client / unit': p.client_or_unit, 'Modules used': tickCount(p) }
-      cols.forEach((c) => { r[`${c.cat} › ${c.name}`] = model.cell.has(`${p.id}|${c.name}`) ? '✓' : '' })
-      return r
-    }), kind)
+function buildModel(projects: ProjectRow[], modules: ModuleRow[], catalogue: { name: string; category: string; absorbs: CatMod['old'] }[]) {
+  const rows = new Map<string, PRow>()
+  for (const p of projects.filter((x) => !x.archived_at)) {
+    rows.set(p.id, {
+      pid: p.id, id: p.project_code, client: p.client_or_unit ?? '', sys: p.name, ind: p.category ?? '', v: p.industry_vertical?.trim() || TO_CONFIRM,
+      conf: p.vertical_to_confirm || !p.industry_vertical, desc: p.description ?? '', flow: p.overall_flow ?? '', mods: new Set(), subs: {}, orig: 0, mob: false, ai: false,
+    })
   }
+  const extraInfo = new Map<string, string | null>()
+  for (const m of modules.filter((x) => !x.archived_at)) {
+    const r = rows.get(m.project_id); if (!r) continue
+    const std = m.standard_module?.trim() || m.name.trim()
+    r.mods.add(std); r.orig++; (r.subs[std] ??= []).push(m)
+    if (!extraInfo.has(std)) extraInfo.set(std, m.category)
+  }
+  for (const r of rows.values()) { r.mob = r.mods.has(PFN[0]); r.ai = r.mods.has(PFN[1]) }
 
-  if (projects.isLoading || modules.isLoading) return <Spinner />
-  if (projects.error || modules.error) return <ErrorBox error={projects.error ?? modules.error} />
+  // categories: catalogue first (in catalogue order), then modules used in projects but missing from it
+  const cats: Cat[] = []; const idx = new Map<string, Cat>(); const known = new Set<string>(PFN)
+  for (const c of catalogue) {
+    let cat = idx.get(c.category); if (!cat) { cat = { n: c.category, mods: [] }; idx.set(c.category, cat); cats.push(cat) }
+    cat.mods.push({ n: c.name, old: c.absorbs ?? [] }); known.add(c.name)
+  }
+  const byStripped = new Map(cats.map((c) => [strip(c.n), c]))
+  const extras = [...extraInfo.keys()].filter((n) => !known.has(n)).sort((a, b) => a.localeCompare(b))
+  for (const n of extras) {
+    const label = extraInfo.get(n)
+    let cat = label ? byStripped.get(strip(label)) ?? idx.get(label) : undefined
+    if (!cat) { const name = label?.trim() || OTHER; cat = idx.get(name); if (!cat) { cat = { n: name, mods: [] }; idx.set(name, cat); cats.push(cat) } }
+    cat.mods.push({ n, old: [] })
+  }
+  // verticals in the reference order, then any custom ones
+  const used = new Set([...rows.values()].map((r) => r.v))
+  const verts = [...VERTICALS.filter((v) => used.has(v)), ...[...used].filter((v) => !VERTICALS.includes(v)).sort()]
+  return { rows: [...rows.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })), cats, verts }
+}
 
+/* ------------------------------------------------------------------ multi-select */
+function Combo({ label, placeholder, icon, items, sel, onChange, short }: {
+  label: string; placeholder: string; icon: React.ReactNode; items: { v: string; t: string; n: number; keys?: string[] }[]
+  sel: Set<string>; onChange: (s: Set<string>) => void; short: (v: string) => string
+}) {
+  const [text, setText] = useState(''); const [open, setOpen] = useState(false); const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const h = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('pointerdown', h); return () => document.removeEventListener('pointerdown', h)
+  }, [])
+  const t = text.trim().toLowerCase()
+  const list = items.filter((x) => !t || x.t.toLowerCase().includes(t) || (x.keys ?? []).some((k) => k.toLowerCase().includes(t)))
+  const toggle = (v: string) => { const n = new Set(sel); if (n.has(v)) n.delete(v); else n.add(v); onChange(n); setText('') }
   return (
-    <>
-      {!full && <PageHeader title="Industry – Module Matrix" subtitle="Which standard modules each project uses, grouped by industry. It updates automatically as projects and modules are added."
-        actions={<><Button variant="secondary" size="sm" onClick={() => exp('csv')}><Download className="h-4 w-4" />CSV</Button><Button variant="secondary" size="sm" onClick={() => exp('xlsx')}><Download className="h-4 w-4" />Excel</Button></>} />}
-      {!full && <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {[['Projects', visibleProjects.length], ['Industries', groups.length], ['Standard modules', visibleCats.reduce((a, c) => a + c.cols.length, 0)], ['Module ticks', totalTicks]].map(([l, n]) => (
-          <div key={l as string} className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"><p className="text-xs text-slate-500">{l}</p><p className="text-2xl font-semibold tabular-nums text-emerald-800">{n}</p></div>))}
-      </div>}
-      <div className={full ? 'fixed inset-0 z-50 flex flex-col bg-white' : 'rounded-xl bg-white shadow-sm ring-1 ring-slate-200'}>
-        <div className="grid gap-2 border-b border-slate-100 p-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="relative lg:col-span-2"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><Input aria-label="Search" placeholder="Search a project, client, industry or module…" className="pl-9" value={v.q} onChange={(e) => set('q', e.target.value)} /></div>
-          <Select aria-label="Industry" value={v.industry} onChange={(e) => set('industry', e.target.value)}><option value="">All industries</option>{allIndustries.map((i) => <option key={i}>{i}</option>)}</Select>
-          <Select aria-label="Module category" value={v.cat} onChange={(e) => set('cat', e.target.value)}><option value="">All module categories</option>{model.catCols.map((c) => <option key={c.cat}>{c.cat}</option>)}</Select>
-          <Select aria-label="Module status" value={v.status} onChange={(e) => set('status', e.target.value)}><option value="">Any module status</option>{['Not Started', 'In Progress', 'Blocked', 'In Review', 'Completed', 'On Hold'].map((s) => <option key={s}>{s}</option>)}</Select>
-          <div className="flex items-center gap-2 lg:col-span-5">
-            <label className="flex items-center gap-1.5 text-xs text-slate-600"><ZoomIn className="h-4 w-4" aria-hidden />Zoom
-              <Select aria-label="Zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="!w-24 !py-1 text-xs">{[50, 60, 70, 80, 90, 100, 120].map((z) => <option key={z} value={z}>{z}%</option>)}</Select></label>
-            <Button size="sm" variant="secondary" onClick={() => setCollapsedInd(Object.fromEntries(groups.map(([i]) => [i, true])))}>Collapse industries</Button>
-            <Button size="sm" variant="secondary" onClick={() => setCollapsedInd({})}>Expand industries</Button>
-            <span className="ml-auto text-xs text-slate-400">{visibleProjects.length} projects · {visibleCats.reduce((a, c) => a + c.cols.length, 0)} modules</span>
-            <Button size="sm" onClick={() => setFull((f) => !f)}>{full ? <><Minimize2 className="h-4 w-4" />Exit full screen (Esc)</> : <><Maximize2 className="h-4 w-4" />Full screen</>}</Button>
-          </div>
-        </div>
-        {visibleProjects.length === 0 || shownCols.length === 0 && visibleCats.length === 0 ? <Empty text="Nothing to show yet. Add projects with modules (set each module's Standard module) and they appear here automatically." /> : (
-          <div className={cn('overflow-auto', full ? 'min-h-0 flex-1' : 'max-h-[calc(100vh-170px)] min-h-[420px]')}>
-            <table className="border-separate border-spacing-0 text-[13px]" style={{ zoom: zoom / 100 }}>
-              <thead>
-                <tr>
-                  <th rowSpan={2} className="sticky left-0 top-0 z-30 min-w-64 border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs uppercase tracking-wide text-slate-500">Project / client</th>
-                  <th rowSpan={2} className="sticky top-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-2 text-center text-xs uppercase text-slate-500">Used</th>
-                  {visibleCats.map((c) => (
-                    <th key={c.cat} colSpan={collapsedCat[c.cat] ? 1 : c.cols.length} style={{ height: 36, maxHeight: 36 }} className="sticky top-0 z-20 h-9 overflow-hidden border-b border-r border-slate-200 bg-emerald-50 px-2 text-left text-xs font-semibold text-emerald-900">
-                      <button title={c.cat} className="flex h-9 w-full items-center gap-1 whitespace-nowrap" onClick={() => setCollapsedCat((s) => ({ ...s, [c.cat]: !s[c.cat] }))} aria-expanded={!collapsedCat[c.cat]}>
-                        {collapsedCat[c.cat] ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}<span className="truncate">{c.cat}</span><span className="font-normal text-emerald-700">({c.cols.length})</span></button></th>))}
-                </tr>
-                <tr>
-                  {visibleCats.map((c) => collapsedCat[c.cat]
-                    ? <th key={c.cat} className="sticky top-[36px] z-20 border-b border-r border-slate-200 bg-slate-50 px-2 text-xs font-normal text-slate-400">…</th>
-                    : c.cols.map((col) => <th key={c.cat + col} className="sticky top-[36px] z-20 h-36 w-9 min-w-9 border-b border-r border-slate-200 bg-slate-50 p-0 align-bottom"><span className="block px-1 pb-2 text-left text-xs font-medium text-slate-700 [writing-mode:vertical-rl] rotate-180" title={col}>{col.length > 28 ? col.slice(0, 27) + '…' : col}</span></th>))}
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map(([ind, ps]) => (
-                  <GroupRows key={ind} ind={ind} ps={ps} open={!collapsedInd[ind]} toggle={() => setCollapsedInd((s) => ({ ...s, [ind]: !s[ind] }))}
-                    cats={visibleCats} collapsedCat={collapsedCat} cell={model.cell} tickCount={tickCount} onTick={(p, col) => setDetail({ project: p, col, mods: model.cell.get(`${p.id}|${col}`) ?? [] })} />))}
-                <tr>
-                  <td className="sticky left-0 z-10 border-r border-t-2 border-slate-300 bg-slate-100 px-3 py-2 font-semibold">No. of projects using module</td>
-                  <td className="border-t-2 border-slate-300 bg-slate-100 text-center font-semibold tabular-nums">{totalTicks}</td>
-                  {visibleCats.map((c) => collapsedCat[c.cat] ? <td key={c.cat} className="border-t-2 border-slate-300 bg-slate-100" /> : c.cols.map((col) => <td key={c.cat + col} className="border-t-2 border-r border-slate-300 bg-slate-100 text-center text-xs font-semibold tabular-nums">{usage(col)}</td>))}
-                </tr>
-              </tbody>
-            </table>
-          </div>)}
+    <div ref={ref} className="relative min-w-56 flex-1">
+      <div className="flex min-h-11 cursor-text flex-wrap items-center gap-1 rounded-lg border border-slate-400 bg-white px-2 py-1 pl-9 focus-within:border-emerald-800 focus-within:ring-2 focus-within:ring-emerald-100" onClick={() => setOpen(true)}>
+        <span className="absolute left-3 top-3 text-slate-500" aria-hidden>{icon}</span>
+        {[...sel].map((v) => (
+          <span key={v} className="inline-flex max-w-full items-center gap-1 rounded-full bg-emerald-50 py-0.5 pl-2.5 pr-1 text-[13px] font-semibold text-emerald-900">
+            <span className="truncate">{short(v)}</span>
+            <button type="button" aria-label={`Remove ${v}`} className="grid h-5 w-5 place-items-center rounded-full hover:bg-emerald-100" onClick={(e) => { e.stopPropagation(); toggle(v) }}><X className="h-3 w-3" /></button>
+          </span>))}
+        <input role="combobox" aria-expanded={open} aria-label={label} className="h-8 min-w-10 flex-1 border-0 bg-transparent px-1 text-sm outline-none"
+          placeholder={sel.size ? '' : placeholder} value={text} onFocus={() => setOpen(true)} onChange={(e) => { setText(e.target.value); setOpen(true) }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); if (e.key === 'Backspace' && !text && sel.size) toggle([...sel].pop()!) }} />
       </div>
-      <p className="mt-2 text-xs text-slate-400">A tick means the project has an active module mapped to that standard module (set per module in the module form; if left blank the module's own name is used). Select a tick to see the module(s); select a project name to open it.</p>
-
-      <Modal open={!!detail} onClose={() => setDetail(null)} title={detail ? `${detail.project.project_code} · ${detail.col}` : ''}>
-        {detail && (<div className="space-y-3">
-          <p className="text-sm text-slate-600">{detail.project.name}{detail.project.client_or_unit ? ` — ${detail.project.client_or_unit}` : ''}</p>
-          <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">{detail.mods.map((m) => (
-            <li key={m.id}><Link href={`/module/?id=${m.id}`} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm hover:bg-slate-50"><span className="min-w-0"><span className="block truncate font-medium">{m.module_code} · {m.name}</span>{m.description && <span className="line-clamp-2 text-xs text-slate-500">{m.description}</span>}</span><Badge value={m.status} /></Link></li>))}</ul>
-          <Link href={`/gantt/?project=${detail.project.id}`} className="inline-block text-sm text-indigo-600 hover:underline">View this project on the Gantt chart →</Link>
-        </div>)}
-      </Modal>
-    </>
+      {open && (
+        <ul role="listbox" aria-multiselectable className="absolute z-30 mt-1 max-h-80 w-full min-w-72 overflow-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+          {list.length === 0 && <li className="px-3 py-2 text-sm text-slate-400">No match</li>}
+          {list.map((x) => (
+            <li key={x.v} role="option" aria-selected={sel.has(x.v)}>
+              <button type="button" className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-emerald-50" onMouseDown={(e) => e.preventDefault()} onClick={() => toggle(x.v)}>
+                <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center text-emerald-700">{sel.has(x.v) && <Check className="h-4 w-4" />}</span>
+                <span className="flex-1">{x.t}</span><span className="tabular-nums text-slate-400">{x.n}</span>
+              </button>
+            </li>))}
+        </ul>)}
+    </div>
   )
 }
 
-function GroupRows({ ind, ps, open, toggle, cats, collapsedCat, cell, tickCount, onTick }: {
-  ind: string; ps: ProjectRow[]; open: boolean; toggle: () => void; cats: { cat: string; cols: string[] }[]; collapsedCat: Record<string, boolean>
-  cell: Map<string, ModuleRow[]>; tickCount: (p: ProjectRow) => number; onTick: (p: ProjectRow, col: string) => void
-}) {
-  const span = 2 + cats.reduce((a, c) => a + (collapsedCat[c.cat] ? 1 : c.cols.length), 0)
+/* ------------------------------------------------------------------ page */
+function Inner() {
+  const projects = useProjects(); const modules = useModules(); const catq = useCatalogue()
+  const [open, setOpen] = useState<Set<string>>(new Set()); const [shut, setShut] = useState<Set<string>>(new Set())
+  const [fv, setFv] = useState<Set<string>>(new Set()); const [fc, setFc] = useState<Set<string>>(new Set())
+  const [q, setQ] = useState(''); const [qLive, setQLive] = useState(''); const [sel, setSel] = useState<Sel>(null)
+  const [full, setFull] = useState(false); const [ready, setReady] = useState(false)
+  const mxRef = useRef<HTMLDivElement>(null); const tblRef = useRef<HTMLTableElement>(null)
+  const [mode, setMode] = useState<'' | 'wide' | 'stretch'>('')
+  const [h1, setH1] = useState(44)
+
+  const D = useMemo(() => buildModel(projects.data ?? [], modules.data ?? [], (catq.data ?? []).map((c) => ({ name: c.name, category: c.category, absorbs: c.absorbs }))), [projects.data, modules.data, catq.data])
+
+  // restore saved view once the catalogue is known (first category open by default, like the reference)
+  useEffect(() => {
+    if (ready || !catq.isSuccess || !D.cats.length) return
+    setOpen(new Set(store.get<string[]>('pmmx-open', [D.cats[0].n]).filter((c) => D.cats.some((x) => x.n === c))))
+    setShut(new Set(store.get<string[]>('pmmx-shut', [])))
+    setFv(new Set(store.get<string[]>('pmmx-fv', []).filter((v) => D.verts.includes(v))))
+    setFc(new Set(store.get<string[]>('pmmx-fc', []).filter((c) => D.cats.some((x) => x.n === c) || /^PF:(mob|ai)$/.test(c))))
+    setReady(true)
+  }, [D, ready, catq.isSuccess])
+  useEffect(() => { if (ready) { store.set('pmmx-open', [...open]); store.set('pmmx-shut', [...shut]); store.set('pmmx-fv', [...fv]); store.set('pmmx-fc', [...fc]) } }, [open, shut, fv, fc, ready])
+  useEffect(() => { const t = setTimeout(() => setQ(qLive.trim().toLowerCase()), 150); return () => clearTimeout(t) }, [qLive])
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (sel) setSel(null); else if (full) setFull(false) } }
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h)
+  }, [sel, full])
+
+  /* ---- filters (same rules as the reference) ---- */
+  const matchP = useCallback((p: PRow) => {
+    if (!q) return true
+    if (`${p.id} ${p.client} ${p.sys} ${p.ind} ${p.v} ${p.desc} ${p.flow}`.toLowerCase().includes(q)) return true
+    for (const m of p.mods) { if (m.toLowerCase().includes(q)) return true; for (const s of p.subs[m] ?? []) if (`${s.name} ${s.description ?? ''}`.toLowerCase().includes(q)) return true }
+    return false
+  }, [q])
+  const hitMod = useCallback((p: PRow, m: string) => !!q && (m.toLowerCase().includes(q) || (p.subs[m] ?? []).some((s) => `${s.name} ${s.description ?? ''}`.toLowerCase().includes(q))), [q])
+  const catSel = [...fc].filter((c) => !c.startsWith('PF:'))
+  const pfSel = PLATFORM.filter((x) => fc.has('PF:' + x.k))
+  const C = catSel.length ? D.cats.filter((c) => catSel.includes(c.n)) : D.cats
+  const usesCat = (p: PRow, c: Cat) => c.mods.some((m) => p.mods.has(m.n))
+  const R = D.rows.filter((p) => (!fv.size || fv.has(p.v)) && matchP(p) && (!catSel.length || C.some((c) => usesCat(p, c))) && pfSel.every((x) => p[x.k]))
+  const qcats = new Set<string>()
+  if (q) for (const p of R) for (const c of C) if (c.mods.some((m) => p.mods.has(m.n) && hitMod(p, m.n))) qcats.add(c.n)
+  const isOpen = (c: Cat) => open.has(c.n) || qcats.has(c.n) || fc.has(c.n)
+  const anyFilter = !!(q || fv.size || fc.size)
+  const allMods = D.cats.reduce((a, c) => a + c.mods.length, 0)
+
+  /* ---- fit: stretch to the container when narrow, keep sticky header offsets exact ---- */
+  useLayoutEffect(() => {
+    const mt = tblRef.current; const mx = mxRef.current; if (!mt || !mx) return
+    mt.classList.remove('wide', 'stretch')
+    let next: '' | 'wide' | 'stretch' = ''
+    if (mt.offsetWidth < mx.clientWidth) { mt.classList.add('wide'); next = 'wide'; if (mt.offsetWidth > mx.clientWidth + 1) { mt.classList.remove('wide'); mt.classList.add('stretch'); next = 'stretch' } }
+    setMode(next)
+    const th = mt.querySelector('thead tr th.cat') as HTMLElement | null; if (th) setH1(th.offsetHeight)
+  })
+  useEffect(() => {
+    const mx = mxRef.current; if (!mx) return
+    const ro = new ResizeObserver(() => setMode((m) => m)); ro.observe(mx); return () => ro.disconnect()
+  }, [])
+
+  const toggleSet = (s: Set<string>, v: string, set: (x: Set<string>) => void) => { const n = new Set(s); if (n.has(v)) n.delete(v); else n.add(v); set(n) }
+  const clearFilters = () => { setFv(new Set()); setFc(new Set()) }
+  const verts = D.verts.filter((v) => R.some((p) => p.v === v))
+  const span = C.reduce((a, c) => a + (isOpen(c) ? c.mods.length : 1), 0) + 4
+  const catCount = (p: PRow, cs = C) => cs.reduce((x, c) => x + c.mods.filter((m) => p.mods.has(m.n)).length, 0)
+
+  function exp(kind: 'csv' | 'xlsx') {
+    const cols = C.flatMap((c) => c.mods.map((m) => ({ c: c.n, m: m.n })))
+    exportRows('module-matrix', R.map((p) => {
+      const r: Record<string, unknown> = { Vertical: p.v, Project: `${p.id} ${p.client || p.sys}`, System: p.sys, 'Mobile / handheld': p.mob ? '✓' : '', 'AI assistant': p.ai ? '✓' : '', 'Standard modules used': catCount(p) }
+      cols.forEach((x) => { r[`${x.c} › ${x.m}`] = p.mods.has(x.m) ? '✓' : '' }); return r
+    }), kind)
+  }
+
+  if (projects.isLoading || modules.isLoading || catq.isLoading) return <Spinner />
+  if (projects.error || modules.error) return <ErrorBox error={projects.error ?? modules.error} />
+
+  /* ---------------------------------------------------------------- render */
+  const Tick = () => <Check aria-label="Uses this module" strokeWidth={3} />
+  const kpi = [
+    ['projects', R.length, D.rows.length, 'Projects', 'Rank projects by number of modules'],
+    ['modules', new Set(R.flatMap((p) => C.flatMap((c) => c.mods.filter((m) => p.mods.has(m.n)).map((m) => m.n)))).size, allMods, 'Modules in use', 'Most reused modules'],
+    ['cats', C.filter((c) => R.some((p) => usesCat(p, c))).length, D.cats.length, 'Categories', 'Projects per category; select one to filter'],
+    ['verts', new Set(R.map((p) => p.v)).size, new Set(D.rows.map((p) => p.v)).size, 'Verticals', 'Projects per vertical; select one to filter'],
+  ] as const
+
   return (
-    <>
-      <tr><td colSpan={span} className="sticky left-0 border-b border-slate-200 bg-emerald-900 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-white">
-        <button className="flex items-center gap-1.5" onClick={toggle} aria-expanded={open}>{open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{ind}<span className="font-normal text-emerald-200">· {ps.length} project{ps.length === 1 ? '' : 's'}</span></button></td></tr>
-      {open && ps.map((p) => (
-        <tr key={p.id} className="group">
-          <td className="sticky left-0 z-10 max-w-80 border-b border-r border-slate-100 bg-white px-3 py-1.5 group-hover:bg-slate-50">
-            <Link href={`/project/?id=${p.id}`} className="block truncate font-medium text-slate-900 hover:underline" title={p.name}>{p.project_code} · {p.name}</Link>
-            <span className="block truncate text-xs text-slate-500">{p.client_or_unit ?? '—'}</span></td>
-          <td className="border-b border-r border-slate-100 bg-white text-center text-xs font-semibold tabular-nums group-hover:bg-slate-50">{tickCount(p)}</td>
-          {cats.map((c) => collapsedCat[c.cat] ? <td key={c.cat} className="border-b border-r border-slate-100 bg-slate-50/60" /> : c.cols.map((col) => {
-            const has = cell.get(`${p.id}|${col}`)
-            const done = has?.every((m) => m.status === 'Completed')
-            return (
-              <td key={c.cat + col} className={cn('border-b border-r border-slate-100 p-0 text-center group-hover:bg-slate-50', has ? 'bg-emerald-50/60' : 'bg-white')}>
-                {has && <button onClick={() => onTick(p, col)} className={cn('mx-auto grid h-7 w-7 place-items-center rounded-md hover:bg-emerald-100', done ? 'text-emerald-700' : 'text-emerald-600')} aria-label={`${p.project_code} uses ${col}${has.length > 1 ? ` (${has.length} modules)` : ''}`} title={`${has.map((m) => m.name).join(', ')} — ${has.map((m) => m.status).join(', ')}`}>
-                  <Check className="h-4 w-4" strokeWidth={3} />{has.length > 1 && <sup className="-ml-0.5 text-[9px] font-bold">{has.length}</sup>}</button>}
-              </td>)
-          }))}
-        </tr>))}
-    </>
+    <div className={cn('mtx transition-[padding] duration-200', sel && 'min-[1100px]:pr-[490px]', full && 'full fixed inset-0 z-40 flex flex-col overflow-auto bg-[#f5f3ec] p-4')}>
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[var(--gc-border)] bg-white/80 px-6 py-5 shadow-sm">
+        <div><h1 className="text-[26px] font-semibold leading-tight text-[var(--gc-brand)]">Industry – Module Matrix</h1>
+          <p className="mt-1.5 max-w-[68ch] text-[15px] text-[var(--gc-text-2)]">Which standard modules each project uses, grouped by industry. Open a category to see its modules; select a project, module, tick or figure for details.</p></div>
+        <div className="flex flex-wrap gap-2.5">
+          {kpi.map(([k, n, tot, label, tip]) => (
+            <button key={k} type="button" title={tip} aria-pressed={!!sel && 'list' in sel && sel.list === k} onClick={() => setSel(sel && 'list' in sel && sel.list === k ? null : { list: k })}
+              className={cn('min-w-[108px] rounded-xl border px-3.5 py-2 text-left text-[26px] font-semibold leading-tight tabular-nums text-[var(--gc-brand)] hover:border-[var(--gc-brand-2)]', sel && 'list' in sel && sel.list === k ? 'border-[var(--gc-brand)] bg-[var(--gc-tint)]' : 'border-[var(--gc-info-border)] bg-[var(--gc-wash)]')}>
+              {n}{anyFilter && n !== tot && <small className="text-[15px] font-normal text-[var(--gc-text-3)]"> of {tot}</small>}
+              <span className="flex items-center gap-1 text-[13px] font-normal text-[var(--gc-text-2)]">{label} <ChevronRight className="h-3.5 w-3.5" /></span>
+            </button>))}
+        </div>
+      </header>
+
+      <div className="mb-3 flex flex-wrap items-start gap-2.5">
+        <div className="relative min-w-60 flex-[1_1_260px]">
+          <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" aria-hidden />
+          <input type="search" aria-label="Search projects, modules or sub-modules" placeholder="Search projects, descriptions, modules or sub-modules" value={qLive} onChange={(e) => setQLive(e.target.value)}
+            className="h-11 w-full rounded-lg border border-slate-400 bg-white pl-9 pr-3 text-[15px] focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
+        </div>
+        <Combo label="Filter by industry vertical" placeholder="All industry verticals" icon={<Building2 className="h-4 w-4" />} sel={fv} onChange={setFv}
+          short={(v) => v.split(',')[0].split(' and ')[0]} items={D.verts.map((v) => ({ v, t: v, n: D.rows.filter((p) => p.v === v).length }))} />
+        <Combo label="Filter by module category or platform" placeholder="All module categories" icon={<Grid3x3 className="h-4 w-4" />} sel={fc} onChange={setFc}
+          short={(v) => (v.startsWith('PF:') ? 'Platform: ' + PLATFORM.find((x) => 'PF:' + x.k === v)!.t : v)}
+          items={[...D.cats.map((c) => ({ v: c.n, t: c.n, keys: c.mods.map((m) => m.n), n: D.rows.filter((p) => usesCat(p, c)).length })), ...PLATFORM.map((x) => ({ v: 'PF:' + x.k, t: 'Platform: ' + x.t, keys: ['platform', x.t], n: D.rows.filter((p) => p[x.k]).length }))]} />
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-lg border border-slate-300 bg-white hover:bg-emerald-50" title="Expand all" aria-label="Expand all categories and industry groups" onClick={() => { setOpen(new Set(D.cats.map((c) => c.n))); setShut(new Set()) }}><ChevronsDown className="h-4 w-4" /></button>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-lg border border-slate-300 bg-white hover:bg-emerald-50" title="Collapse all" aria-label="Collapse all categories and industry groups" onClick={() => { setOpen(new Set()); setShut(new Set(D.verts)) }}><ChevronsUp className="h-4 w-4" /></button>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-lg border border-slate-300 bg-white hover:bg-emerald-50" title={full ? 'Exit full screen (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull((f) => !f)}>{full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</button>
+        <Button size="sm" variant="secondary" className="h-11" onClick={() => exp('csv')}><Download className="h-4 w-4" />CSV</Button>
+        <Button size="sm" variant="secondary" className="h-11" onClick={() => exp('xlsx')}><Download className="h-4 w-4" />Excel</Button>
+        {(fv.size > 0 || fc.size > 0) && <button type="button" className="h-11 text-sm font-medium text-emerald-800 underline" onClick={clearFilters}>Clear filters</button>}
+        {anyFilter && <span className="self-center text-sm text-slate-500">{R.length} of {D.rows.length} projects</span>}
+      </div>
+
+      <div className="rounded-xl border border-[var(--gc-border)] bg-white shadow-sm">
+        <div ref={mxRef} className="mx">
+          {R.length === 0 ? (
+            <p className="p-6 text-[15px] text-[var(--gc-text-2)]">{D.rows.length === 0 ? 'No projects yet. Add a project and its modules (set each module’s Standard module) and they appear here automatically.' : 'No project matches these filters. Remove a filter or shorten the search.'}</p>
+          ) : (
+            <table ref={tblRef} className={cn('m', mode)} style={{ ['--h1' as string]: h1 + 'px' }}>
+              <thead>
+                <tr>
+                  <th className="p" rowSpan={2}>Project / client<small>grouped by industry vertical</small></th>
+                  <th className="cat open pfg" colSpan={2} title="How the system is delivered">Platform</th>
+                  {C.map((c) => { const o = isOpen(c); return (
+                    <th key={c.n} className={cn('cat', o && 'open')} colSpan={o ? c.mods.length : 1} title={`${o ? 'Collapse' : 'Expand'} ${c.n}`} onClick={() => { if (!fc.has(c.n)) toggleSet(open, c.n, setOpen) }}>
+                      {o ? <ChevronDown /> : <ChevronRight />} {c.n}</th>) })}
+                  <th rowSpan={2} style={{ padding: 8, fontSize: 12.5 }}>Total</th>
+                </tr>
+                <tr>
+                  {PLATFORM.map((x) => (
+                    <th key={x.k} className={cn('mh pf', sel && 'pf' in sel && sel.pf === x.k && 'sel')} title={`${x.t}: projects that include it`} onClick={() => setSel({ pf: x.k })}>
+                      <span>{x.k === 'mob' ? <Smartphone className="inline h-3.5 w-3.5" /> : <Bot className="inline h-3.5 w-3.5" />} {x.t}</span></th>))}
+                  {C.map((c) => isOpen(c)
+                    ? c.mods.map((m) => <th key={c.n + m.n} className={cn('mh', sel && 'mod' in sel && sel.mod === m.n && 'sel')} title={m.n} onClick={() => setSel({ mod: m.n })}><span>{m.n}</span></th>)
+                    : <th key={c.n} className="ch"><span>{c.mods.length} module{c.mods.length > 1 ? 's' : ''}</span></th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {verts.map((v) => {
+                  const ps = R.filter((p) => p.v === v); const closed = shut.has(v) && !q
+                  return (
+                    <Fragment key={v}>
+                      <tr className="grp"><td colSpan={span}><button type="button" aria-expanded={!closed} onClick={() => toggleSet(shut, v, setShut)}>{closed ? <ChevronRight /> : <ChevronDown />}{v} <span>· {ps.length} project{ps.length > 1 ? 's' : ''}</span></button></td></tr>
+                      {!closed && ps.map((p) => {
+                        const selP = sel && 'p' in sel && sel.p === p.pid
+                        let tot = 0
+                        return (
+                          <tr key={p.pid}>
+                            <td className={cn('p', selP && !(sel as { m: string | null }).m && 'sel')}>
+                              <button type="button" title={p.desc || p.client || p.sys} onClick={() => setSel({ p: p.pid, m: null })}>
+                                <b>{p.id} {p.client || p.sys}</b>
+                                <small>{p.client ? p.sys : p.ind} {p.conf && <span className="cf" title="Nearest fit: please confirm the vertical"><Clock className="inline" /> confirm</span>}</small>
+                              </button></td>
+                            {PLATFORM.map((x) => p[x.k]
+                              ? <td key={x.k} className={cn('c y', selP && (sel as { m: string | null }).m === x.n && 'sel')} title={`${p.client || p.sys} · ${x.t}`} onClick={() => setSel({ p: p.pid, m: x.n })}><Tick /></td>
+                              : <td key={x.k} className="c" />)}
+                            {C.map((c) => {
+                              if (isOpen(c)) return c.mods.map((m) => { const y = p.mods.has(m.n); if (y) tot++
+                                return y ? <td key={c.n + m.n} className={cn('c y', hitMod(p, m.n) && 'hit', selP && (sel as { m: string | null }).m === m.n && 'sel')} title={`${p.client || p.sys} · ${m.n}`} onClick={() => setSel({ p: p.pid, m: m.n })}><Tick /></td> : <td key={c.n + m.n} className="c" /> })
+                              const n = c.mods.filter((m) => p.mods.has(m.n)).length; tot += n
+                              return n
+                                ? <td key={c.n} className="c k" title={`${c.n}: ${n} of ${c.mods.length} modules. Click to expand`} onClick={() => toggleSet(open, c.n, setOpen)}>{n}<i><b style={{ width: `${Math.round((100 * n) / c.mods.length)}%` }} /></i></td>
+                                : <td key={c.n} className="c e" title={`${c.n}: none`} onClick={() => toggleSet(open, c.n, setOpen)} />
+                            })}
+                            <td className="c t" title={catSel.length ? 'Modules in the selected categories' : 'All standard modules'}>{catSel.length ? tot : [...p.mods].filter((m) => !PFN.includes(m)).length}</td>
+                          </tr>)
+                      })}
+                    </Fragment>)
+                })}
+                <tr className="tot">
+                  <td className="p">Projects using it</td>
+                  {PLATFORM.map((x) => <td key={x.k}>{R.filter((p) => p[x.k]).length}</td>)}
+                  {C.map((c) => isOpen(c) ? c.mods.map((m) => <td key={c.n + m.n}>{R.filter((p) => p.mods.has(m.n)).length}</td>) : <td key={c.n}>{R.filter((p) => usesCat(p, c)).length}</td>)}
+                  <td>{R.reduce((a, p) => a + catCount(p), 0)}</td>
+                </tr>
+              </tbody>
+            </table>)}
+        </div>
+      </div>
+      <p className="mt-2.5 px-0.5 text-[13px] text-[var(--gc-text-3)]">Collapsed categories show how many of their modules a project uses. A tick means the project has an active module mapped to that standard module (set per module; if blank, the module’s own name is used). A clock marks a vertical that still needs confirming.</p>
+
+      <Sheet D={D} R={R} C={C} sel={sel} setSel={setSel} fv={fv} fc={fc} setFv={setFv} setFc={setFc} catSel={catSel} pfSel={pfSel} matchP={matchP} usesCat={usesCat} anyFilter={anyFilter} clear={clearFilters} />
+
+      {!full && <Tree D={D} R={R} C={C} q={q} hitMod={hitMod} fv={fv} catSel={catSel} />}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ side sheet */
+function SubList({ list }: { list: ModuleRow[] }) {
+  if (!list.length) return <p className="py-2 text-sm text-slate-400">No sub-modules recorded.</p>
+  return <ul className="sub">{list.map((s) => <li key={s.id}><b>{s.name}</b>{s.status !== 'Not Started' && <span className="text-slate-400"> · {s.status}</span>}{s.description && <p>{s.description}</p>}</li>)}</ul>
+}
+const Sum = ({ t, n }: { t: React.ReactNode; n: React.ReactNode }) => <summary><ChevronRight />{t}<span>{n}</span></summary>
+
+function Ranked({ items }: { items: { t: string; n: number; s?: string; on?: boolean; click: () => void }[] }) {
+  const mx = Math.max(1, ...items.map((x) => x.n))
+  return <ul className="rk">{items.map((x) => <li key={x.t} className={x.on ? 'on' : ''}><button type="button" onClick={x.click}><b>{x.t}</b><em>{x.n}</em>{x.s && <small>{x.s}</small>}<i><s style={{ width: `${Math.round((100 * x.n) / mx)}%` }} /></i></button></li>)}</ul>
+}
+
+function Sheet({ D, R, C, sel, setSel, fv, fc, setFv, setFc, catSel, pfSel, matchP, usesCat, anyFilter, clear }: {
+  D: ReturnType<typeof buildModel>; R: PRow[]; C: Cat[]; sel: Sel; setSel: (s: Sel) => void; fv: Set<string>; fc: Set<string>
+  setFv: (s: Set<string>) => void; setFc: (s: Set<string>) => void; catSel: string[]; pfSel: typeof PLATFORM; matchP: (p: PRow) => boolean
+  usesCat: (p: PRow, c: Cat) => boolean; anyFilter: boolean; clear: () => void
+}) {
+  const find = (pid: string) => D.rows.find((x) => x.pid === pid)
+  const toggle = (s: Set<string>, v: string, set: (x: Set<string>) => void) => { const n = new Set(s); if (n.has(v)) n.delete(v); else n.add(v); set(n) }
+  let T: React.ReactNode = ''; let K: React.ReactNode = ''; let B: React.ReactNode = null; let A: React.ReactNode = null
+  const modByName = (n: string) => { for (const c of D.cats) for (const m of c.mods) if (m.n === n) return { c, m } ; return null }
+  const sc = anyFilter ? ' (current filters)' : ''
+  if (sel && 'list' in sel) {
+    if (sel.list === 'projects') { T = 'Projects by module count'; K = `${R.length} project${R.length === 1 ? '' : 's'}${sc}`
+      B = <><p className="hint">Select a project to open it.</p><Ranked items={R.map((p) => ({ t: `${p.id} ${p.client || p.sys}`, n: catSel.length ? C.reduce((a, c) => a + c.mods.filter((m) => p.mods.has(m.n)).length, 0) : [...p.mods].filter((m) => !PFN.includes(m)).length, s: p.v, click: () => setSel({ p: p.pid, m: null }) })).sort((a, b) => b.n - a.n)} /></> }
+    else if (sel.list === 'modules') { const ms: { t: string; n: number; s: string; click: () => void }[] = []
+      for (const c of C) for (const m of c.mods) { const n = R.filter((p) => p.mods.has(m.n)).length; if (n) ms.push({ t: m.n, n, s: c.n, click: () => setSel({ mod: m.n }) }) }
+      T = 'Most reused modules'; K = `${ms.length} module${ms.length === 1 ? '' : 's'} in use${sc}`; B = <><p className="hint">Number of projects using each module. Select one to open it.</p><Ranked items={ms.sort((a, b) => b.n - a.n)} /></> }
+    else if (sel.list === 'cats') { T = 'Projects per category'; K = `${D.cats.length} categories${sc}`
+      const base = D.rows.filter((p) => (!fv.size || fv.has(p.v)) && matchP(p) && pfSel.every((x) => p[x.k]))
+      B = <><p className="hint">Select a category to add it to the filter, or select it again to remove it.</p><Ranked items={D.cats.map((c) => ({ t: c.n, n: base.filter((p) => usesCat(p, c)).length, s: `${c.mods.length} module${c.mods.length > 1 ? 's' : ''}`, on: fc.has(c.n), click: () => toggle(fc, c.n, setFc) })).sort((a, b) => b.n - a.n)} /></> }
+    else { T = 'Projects per vertical'; K = 'Industry verticals'
+      const base = D.rows.filter((p) => matchP(p) && (!catSel.length || C.some((c) => usesCat(p, c))) && pfSel.every((x) => p[x.k]))
+      B = <><p className="hint">Select a vertical to add it to the filter, or select it again to remove it.</p><Ranked items={D.verts.map((v) => ({ t: v, n: base.filter((p) => p.v === v).length, on: fv.has(v), click: () => toggle(fv, v, setFv) })).filter((x) => x.n).sort((a, b) => b.n - a.n)} /></> }
+    if (anyFilter) A = <Button variant="secondary" onClick={clear}>Clear filters</Button>
+  } else if (sel && 'p' in sel) {
+    const p = find(sel.p)
+    if (p) {
+      if (sel.m) { const pf = PLATFORM.find((x) => x.n === sel.m); const found = modByName(sel.m)
+        T = pf ? pf.t : sel.m; K = `${p.id} ${p.client || p.sys} · ${pf ? 'Platform' : found?.c.n ?? ''}`
+        B = <><h3>Original sub-modules</h3><SubList list={p.subs[sel.m] ?? []} /></>
+        A = <><Link className="inline-flex items-center rounded-lg bg-emerald-800 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-900" href={`/project/?id=${p.pid}`}>Open the project</Link>
+          {pf ? <Button variant="secondary" onClick={() => setSel({ pf: pf.k })}>All {pf.t} projects</Button> : <Button variant="secondary" onClick={() => setSel({ mod: sel.m! })}>Open the module</Button>}</>
+      } else {
+        T = p.client || p.sys; K = `${p.id}${p.client && p.sys ? ' · ' + p.sys : ''}`
+        B = <>
+          <span className="chip v">{p.v}</span>{p.conf && <span className="chip w"><Clock className="h-3.5 w-3.5" />Vertical to confirm</span>}{p.ind && <span className="chip">{p.ind}</span>}{p.mob && <span className="chip">Mobile / handheld</span>}{p.ai && <span className="chip">AI assistant</span>}
+          <h3>About</h3>{p.desc ? <p className="whitespace-pre-wrap leading-relaxed">{p.desc}</p> : <p className="text-slate-400">No description recorded yet.</p>}
+          {p.flow && <><h3>Overall flow</h3><ol className="flow">{p.flow.split('→').map((x) => x.trim()).filter(Boolean).map((x, i, a) => <Fragment key={i}><li>{x}</li>{i < a.length - 1 && <li className="ar" aria-hidden>→</li>}</Fragment>)}</ol></>}
+          <p className="mt-3 text-[13px] text-slate-500">{[...p.mods].filter((m) => !PFN.includes(m)).length} standard modules · {p.orig} original modules</p>
+          {D.cats.map((c) => { const ms = c.mods.filter((m) => p.mods.has(m.n)); if (!ms.length) return null
+            return <Fragment key={c.n}><h3>{c.n}</h3>{ms.map((m) => <details key={m.n}><Sum t={m.n} n={(p.subs[m.n] ?? []).length} /><SubList list={p.subs[m.n] ?? []} /></details>)}</Fragment> })}
+          {PFN.some((m) => p.subs[m]) && <><h3>Platform</h3>{PFN.filter((m) => p.subs[m]).map((m) => <details key={m}><Sum t={m} n={p.subs[m].length} /><SubList list={p.subs[m]} /></details>)}</>}
+        </>
+        A = <Link className="inline-flex items-center rounded-lg bg-emerald-800 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-900" href={`/project/?id=${p.pid}`}>Open the project page</Link>
+      }
+    }
+  } else if (sel && 'pf' in sel) {
+    const x = PLATFORM.find((y) => y.k === sel.pf)!; const ps = D.rows.filter((p) => p[x.k])
+    T = x.t; K = `Platform · ${ps.length} project${ps.length === 1 ? '' : 's'}`
+    B = <><h3>Projects</h3>{ps.map((p) => <details key={p.pid}><Sum t={`${p.id} ${p.client || p.sys}`} n={(p.subs[x.n] ?? []).length} /><SubList list={p.subs[x.n] ?? []} /></details>)}</>
+    A = <Button variant="secondary" onClick={() => toggle(fc, 'PF:' + x.k, setFc)}>{fc.has('PF:' + x.k) ? 'Show all projects' : 'Show only these projects'}</Button>
+  } else if (sel && 'mod' in sel) {
+    const f = modByName(sel.mod); const ps = D.rows.filter((p) => p.mods.has(sel.mod))
+    T = sel.mod; K = `${f?.c.n ?? 'Module'} · used by ${ps.length} project${ps.length === 1 ? '' : 's'}`
+    B = <><h3>Projects</h3>{ps.length ? ps.map((p) => <details key={p.pid}><Sum t={`${p.id} ${p.client || p.sys}`} n={(p.subs[sel.mod] ?? []).length} /><SubList list={p.subs[sel.mod] ?? []} /></details>) : <p className="text-slate-400">No projects use this module yet.</p>}
+      {f && f.m.old.length > 0 && <><h3>Built from the original modules</h3><ul className="sub">{f.m.old.map((o) => <li key={o.n}><b>{o.n}</b> <span className="text-slate-400">· {o.c} · {o.u} project{o.u === 1 ? '' : 's'}</span>{o.w && <p>{o.w}</p>}</li>)}</ul></>}</>
+  }
+  return (
+    <aside className={cn('sheet', sel && 'on')} role="dialog" aria-modal="false" aria-labelledby="mtx-shT">
+      <div className="sh"><div><h2 id="mtx-shT">{T}</h2><p>{K}</p></div>
+        <button type="button" className="grid h-9 w-9 place-items-center rounded-lg hover:bg-emerald-50" aria-label="Close details" title="Close (Esc)" onClick={() => setSel(null)}><X className="h-4 w-4" /></button></div>
+      <div className="sb">{B}</div>
+      {A && <div className="flex flex-wrap gap-2 border-t border-[var(--gc-border)] p-3.5">{A}</div>}
+    </aside>
+  )
+}
+
+/* ------------------------------------------------------------------ module tree */
+function Tree({ D, R, C, q, hitMod, fv, catSel }: { D: ReturnType<typeof buildModel>; R: PRow[]; C: Cat[]; q: string; hitMod: (p: PRow, m: string) => boolean; fv: Set<string>; catSel: string[] }) {
+  const ids = new Set(R.map((p) => p.pid))
+  const blocks = C.map((c) => {
+    const inner = c.mods.map((m) => {
+      const ps = D.rows.filter((p) => ids.has(p.pid) && p.mods.has(m.n)); if ((q || fv.size) && !ps.length) return null
+      const o = !!q && ps.some((p) => hitMod(p, m.n))
+      return (
+        <details key={m.n} open={o}><Sum t={m.n} n={`${ps.length} project${ps.length === 1 ? '' : 's'}`} />
+          {m.old.length > 0 && (m.old.length > 1 || m.old[0].n !== m.n) && <p className="mb-1 ml-5 text-[13px] text-slate-500">Includes: {m.old.map((x) => x.n).join(', ')}</p>}
+          {ps.map((p) => <details key={p.pid} open={o && hitMod(p, m.n)}><Sum t={`${p.id} ${p.client || p.sys}`} n={p.v} /><SubList list={p.subs[m.n] ?? []} /></details>)}
+        </details>)
+    }).filter(Boolean)
+    if ((q || fv.size) && !inner.length) return null
+    return <details key={c.n} className="tc" open={!!q || catSel.length > 0}><Sum t={c.n} n={`${c.mods.length} module${c.mods.length > 1 ? 's' : ''}`} />{inner}</details>
+  }).filter(Boolean)
+  return (
+    <section className="tree mt-8">
+      <h2 className="text-xl font-semibold text-[var(--gc-brand)]">Module tree</h2>
+      <p className="mb-2 mt-1 text-[15px] text-[var(--gc-text-2)]">The same data as a list: category, then module, then the projects using it, then each project’s original sub-modules and process flow.</p>
+      {blocks.length ? blocks : <p className="text-[15px] text-[var(--gc-text-2)]">Nothing matches these filters.</p>}
+    </section>
   )
 }
 

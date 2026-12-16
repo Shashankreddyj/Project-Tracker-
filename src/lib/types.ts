@@ -18,7 +18,9 @@ export interface ProjectRow {
   module_count: number; completed_count: number; overdue_count: number; blocked_count: number
   progress: number | null; variance_days: number | null; health: string | null
   last_update_at: string | null; update_overdue: boolean
+  industry_vertical: string | null; vertical_to_confirm: boolean; overall_flow: string | null
 }
+export interface StandardModule { name: string; category: string; sort_order: number; absorbs: { n: string; c: string; w: string; u: number }[] }
 export interface ModuleRow {
   id: string; project_id: string; project_code: string; project_name: string; module_code: string; name: string
   description: string | null; category: string | null; owner_id: string | null; owner_name: string | null

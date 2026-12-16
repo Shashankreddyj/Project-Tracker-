@@ -6,6 +6,7 @@ import { friendlyError, must, supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { useMembers, useModules } from '@/lib/data'
 import type { DevItemRow, ModuleRow, ProjectRow } from '@/lib/types'
+import { VERTICALS } from '@/lib/verticals'
 import { ITEM_TYPES, MODULE_STATUSES, PRIORITIES, PROJECT_STATUSES, HEALTHS } from '@/lib/utils'
 import { Button, ErrorBox, Field, Input, Modal, Select, Textarea, toast, errMsg } from './ui'
 
@@ -53,7 +54,7 @@ export function UserPicker({ label, value, onChange, required }: { label: string
 export function ProjectFormModal({ open, onClose, project }: { open: boolean; onClose: () => void; project?: ProjectRow }) {
   const router = useRouter(); const inv = useInvalidate(); const { profile, isAdmin } = useAuth()
   const editing = !!project
-  const [f, setF] = useState({ project_code: '', name: '', description: '', category: '', client_or_unit: '', baseline_start: '', baseline_end: '', forecast_start: '', forecast_end: '', simple_initiative: false, require_client_approval: true, lifecycle_status: 'Planned', health_override: false, health_manual: 'On Track', health_reason: '', change_reason: '' })
+  const [f, setF] = useState({ project_code: '', name: '', description: '', category: '', client_or_unit: '', baseline_start: '', baseline_end: '', forecast_start: '', forecast_end: '', simple_initiative: false, require_client_approval: true, industry_vertical: '', vertical_to_confirm: false, overall_flow: '', lifecycle_status: 'Planned', health_override: false, health_manual: 'On Track', health_reason: '', change_reason: '' })
   const [owner, setOwner] = useState<{ id: string; display_name: string } | null>(null)
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -62,7 +63,7 @@ export function ProjectFormModal({ open, onClose, project }: { open: boolean; on
     if (project) {
       setF({ project_code: project.project_code, name: project.name, description: project.description ?? '', category: project.category ?? '', client_or_unit: project.client_or_unit ?? '',
         baseline_start: project.baseline_start ?? '', baseline_end: project.baseline_end ?? '', forecast_start: project.forecast_start ?? '', forecast_end: project.forecast_end ?? '',
-        simple_initiative: project.simple_initiative, require_client_approval: project.require_client_approval, lifecycle_status: project.lifecycle_status,
+        simple_initiative: project.simple_initiative, require_client_approval: project.require_client_approval, industry_vertical: project.industry_vertical ?? '', vertical_to_confirm: project.vertical_to_confirm, overall_flow: project.overall_flow ?? '', lifecycle_status: project.lifecycle_status,
         health_override: project.health_override, health_manual: project.health_manual ?? 'On Track', health_reason: project.health_reason ?? '', change_reason: '' })
       setOwner(project.owner_id ? { id: project.owner_id, display_name: project.owner_name ?? 'Owner' } : null)
     } else setOwner(isAdmin || !profile ? null : { id: profile.id, display_name: profile.display_name })
@@ -81,6 +82,7 @@ export function ProjectFormModal({ open, onClose, project }: { open: boolean; on
         owner_id: owner.id, baseline_start: nul(f.baseline_start), baseline_end: nul(f.baseline_end),
         forecast_start: nul(f.forecast_start) ?? nul(f.baseline_start), forecast_end: nul(f.forecast_end) ?? nul(f.baseline_end),
         simple_initiative: f.simple_initiative, require_client_approval: f.require_client_approval,
+        industry_vertical: nul(f.industry_vertical), vertical_to_confirm: f.vertical_to_confirm, overall_flow: nul(f.overall_flow),
       }
       if (editing) {
         const r = await supabase.from('projects').update({ ...body, lifecycle_status: f.lifecycle_status, health_override: f.health_override,
@@ -108,6 +110,11 @@ export function ProjectFormModal({ open, onClose, project }: { open: boolean; on
           <Field label="Category / type">{(id) => <><Input id={id} list="cats" value={f.category} onChange={(e) => set('category', e.target.value)} /><datalist id="cats">{['Client delivery', 'Internal initiative', 'Product', 'Support & maintenance'].map((c) => <option key={c} value={c} />)}</datalist></>}</Field>
           <Field label="Client / business unit">{(id) => <Input id={id} value={f.client_or_unit} onChange={(e) => set('client_or_unit', e.target.value)} />}</Field>
         </Row>
+        <Row>
+          <Field label="Industry vertical" hint="Groups the project in the Module Matrix">{(id) => <Select id={id} value={f.industry_vertical} onChange={(e) => set('industry_vertical', e.target.value)}><option value="">— not set (To be confirmed) —</option>{VERTICALS.map((v) => <option key={v}>{v}</option>)}</Select>}</Field>
+          <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.vertical_to_confirm} onChange={(e) => set('vertical_to_confirm', e.target.checked)} />Vertical still needs confirming</label>
+        </Row>
+        <Field label="Overall flow" hint="Steps separated by →, e.g. Order → Production → Dispatch">{(id) => <Input id={id} value={f.overall_flow} onChange={(e) => set('overall_flow', e.target.value)} maxLength={4000} />}</Field>
         <UserPicker label="Project owner / manager *" value={owner} onChange={setOwner} required />
         <Row>
           <Field label="Baseline start">{(id) => <Input id={id} type="date" value={f.baseline_start} onChange={(e) => set('baseline_start', e.target.value)} />}</Field>

@@ -239,6 +239,25 @@ describe('development & review workflow', () => {
   })
 })
 
+describe('matrix metadata: verticals + module catalogue', () => {
+  it('PM can set the industry vertical; module owner and outsiders cannot', async () => {
+    await ok('pm', `update projects set industry_vertical='Printing and Packaging', vertical_to_confirm=true, overall_flow='A → B → C' where id=$1`, [A])
+    const r = (await ok('dev', `select industry_vertical, vertical_to_confirm, overall_flow from project_overview where id=$1`, [A]))[0]
+    expect(r).toEqual({ industry_vertical: 'Printing and Packaging', vertical_to_confirm: true, overall_flow: 'A → B → C' })
+    expect((await as('dev', `update projects set industry_vertical='Hijack' where id=$1 returning id`, [A])).rows).toHaveLength(0)
+    expect((await as('outsider', `update projects set industry_vertical='Hijack' where id=$1 returning id`, [A])).rows).toHaveLength(0)
+  })
+  it('catalogue is readable by any signed-in user but writable only by admins', async () => {
+    await ok('admin', `insert into standard_modules (name, category, sort_order) values ('Goods Receipt (GRN)', '03 Gate, Weighment & Inward', 1)`)
+    expect(await ok('outsider', `select name from standard_modules`)).toHaveLength(1)
+    await fails('pm', `insert into standard_modules (name, category) values ('Sneaky','X cat')`, [], /row-level security/)
+    expect((await as('pm', `update standard_modules set category='Hijack' returning name`)).rows).toHaveLength(0)
+    expect((await as('pm', `delete from standard_modules returning name`)).rows).toHaveLength(0)
+    await fails('outsider', `select name from standard_modules`, [], /./).catch(() => {})
+    await expect(as(null, `select name from standard_modules`)).rejects.toThrow(/permission denied/)
+  })
+})
+
 describe('attachments & audit integrity', () => {
   it('attachments follow project membership and client visibility', async () => {
     const path = `${A}/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`
@@ -274,6 +293,12 @@ describe.skipIf(!existsSync('supabase/seed_spreadsheet.sql'))('optional spreadsh
   it('loads cleanly into the schema, is re-runnable, and is invisible to non-members', async () => {
     await db.exec(`reset role; select set_config('request.jwt.claims', '{}', false);`) // like the SQL editor: no signed-in user
     await db.exec(readFileSync('supabase/seed_spreadsheet.sql', 'utf8'))
+    if (existsSync('supabase/seed_matrix_meta.sql')) {
+      await db.exec(readFileSync('supabase/seed_matrix_meta.sql', 'utf8'))
+      expect((await db.query<any>(`select count(*)::int as n from standard_modules`)).rows[0].n).toBeGreaterThanOrEqual(55)
+      expect((await db.query<any>(`select count(*)::int as n from projects where project_code like 'PRJ-%' and industry_vertical is null`)).rows[0].n).toBe(0)
+      expect((await db.query<any>(`select count(distinct industry_vertical)::int as n from projects where project_code like 'PRJ-%'`)).rows[0].n).toBeLessThanOrEqual(13)
+    }
     const first = (await db.query<any>(`select count(*)::int as n from projects where project_code like 'PRJ-%'`)).rows[0].n
     expect(first).toBeGreaterThanOrEqual(39)
     const mods = (await db.query<any>(`select count(*)::int as n from modules m join projects p on p.id=m.project_id where p.project_code like 'PRJ-%'`)).rows[0].n

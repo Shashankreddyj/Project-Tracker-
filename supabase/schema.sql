@@ -94,6 +94,17 @@ create table if not exists public.modules (
   check (forecast_start is null or forecast_end is null or forecast_start <= forecast_end)
 );
 alter table public.modules add column if not exists standard_module text check (length(standard_module) <= 200);
+alter table public.projects add column if not exists industry_vertical text check (length(industry_vertical) <= 120);
+alter table public.projects add column if not exists vertical_to_confirm boolean not null default false;
+alter table public.projects add column if not exists overall_flow text check (length(overall_flow) <= 4000);
+
+-- Catalogue of standard modules (the matrix columns, grouped by category). Modules used in projects but missing here still appear.
+create table if not exists public.standard_modules (
+  name text primary key check (length(trim(name)) between 2 and 200),
+  category text not null check (length(trim(category)) between 2 and 120),
+  sort_order int not null default 0,
+  absorbs jsonb not null default '[]'::jsonb
+);
 create index if not exists modules_project_idx on public.modules (project_id);
 
 create table if not exists public.milestones (
@@ -610,7 +621,8 @@ select p.id, p.project_code, p.name, p.description, p.category, p.client_or_unit
   greatest(a.last_mod_update, (select max(u.created_at) from public.project_updates u where u.project_id = p.id)) as last_update_at,
   (p.lifecycle_status = 'In Progress' and coalesce(greatest(a.last_mod_update,
       (select max(u.created_at) from public.project_updates u where u.project_id = p.id)), p.created_at)
-      < now() - make_interval(days => s.update_cadence_days)) as update_overdue
+      < now() - make_interval(days => s.update_cadence_days)) as update_overdue,
+  p.industry_vertical, p.vertical_to_confirm, p.overall_flow
 from public.projects p
 cross join public.app_settings s
 left join lateral (
@@ -925,7 +937,7 @@ $$;
 -- ---------- privileges & row level security ----------------------------
 do $$ declare t text; begin
   for t in select unnest(array['profiles','app_settings','projects','project_members','modules','milestones','dev_items',
-    'review_events','dev_comments','deployments','attachments','project_updates','notifications','audit_log']) loop
+    'review_events','dev_comments','deployments','attachments','project_updates','notifications','audit_log','standard_modules']) loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
@@ -936,13 +948,14 @@ grant select on public.project_overview, public.module_overview, public.dev_item
   public.client_dev_items, public.audit_overview to authenticated;
 grant select on public.profiles, public.app_settings, public.projects, public.project_members, public.modules,
   public.milestones, public.dev_items, public.review_events, public.dev_comments, public.deployments,
-  public.attachments, public.project_updates, public.notifications, public.audit_log to authenticated;
+  public.attachments, public.project_updates, public.notifications, public.audit_log, public.standard_modules to authenticated;
+grant insert, update, delete on public.standard_modules to authenticated;
 grant update (display_name) on public.profiles to authenticated;
 grant update (warning_days, tolerance_days, update_cadence_days) on public.app_settings to authenticated;
 grant insert on public.projects to authenticated;
 grant update (project_code, name, description, category, client_or_unit, owner_id, sponsor_id, lifecycle_status,
   health_override, health_manual, health_reason, baseline_start, baseline_end, forecast_start, forecast_end,
-  simple_initiative, require_client_approval, archived_at, change_reason) on public.projects to authenticated;
+  simple_initiative, require_client_approval, archived_at, change_reason, industry_vertical, vertical_to_confirm, overall_flow) on public.projects to authenticated;
 grant insert, update, delete on public.project_members to authenticated;
 grant insert on public.modules to authenticated;
 grant update (module_code, name, description, category, standard_module, owner_id, status, progress_percent, weight, is_critical,
@@ -1016,6 +1029,11 @@ create policy pu_ins on public.project_updates for insert to authenticated with 
 
 create policy n_sel on public.notifications for select to authenticated using (user_id = auth.uid());
 create policy n_upd on public.notifications for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+create policy sm_sel on public.standard_modules for select to authenticated using (true);
+create policy sm_ins on public.standard_modules for insert to authenticated with check (app.is_admin());
+create policy sm_upd on public.standard_modules for update to authenticated using (app.is_admin()) with check (app.is_admin());
+create policy sm_del on public.standard_modules for delete to authenticated using (app.is_admin());
 
 create policy au_sel on public.audit_log for select to authenticated
   using (app.is_admin() or (project_id is not null and app.is_internal(project_id)));

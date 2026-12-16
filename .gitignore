@@ -20,3 +20,5 @@ scripts/_*.mjs
 scripts/_*.ps1
 .env.local
 supabase/ADMIN_LOGIN_PRIVATE.txt
+supabase/seed_matrix_meta.sql
+public/demo-seed2.sql
