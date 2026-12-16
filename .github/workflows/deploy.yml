@@ -38,7 +38,7 @@ jobs:
           else
             echo "demo=1" >> "$GITHUB_OUTPUT"
             echo "::warning::Supabase secrets not set - building the local-database DEMO (data stays in each visitor's browser). Add NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY secrets for the real shared app."
-            cp supabase/schema.sql public/demo-schema.sql
+            mkdir -p public && cp supabase/schema.sql public/demo-schema.sql
           fi
         env:
           URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
