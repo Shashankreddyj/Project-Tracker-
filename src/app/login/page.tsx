@@ -1,7 +1,8 @@
 'use client'
 import { useState, type FormEvent } from 'react'
 import { BarChart3 } from 'lucide-react'
-import { supabase, appUrl, friendlyError } from '@/lib/supabase'
+import { supabase, appUrl, friendlyError, isDemo } from '@/lib/supabase'
+import { DEMO_EMAIL, DEMO_PASSWORD } from '@/lib/demo/client'
 import { Button, Field, Input, ErrorBox } from '@/components/ui'
 
 export default function LoginPage() {
@@ -39,6 +40,11 @@ export default function LoginPage() {
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-white"><BarChart3 className="h-5 w-5" /></span>
           <div><h1 className="text-lg font-semibold">Project & Module Tracker</h1><p className="text-xs text-slate-500">{mode === 'in' ? 'Sign in to continue' : mode === 'up' ? 'Create your account' : 'Reset your password'}</p></div>
         </div>
+        {isDemo && mode === 'in' && (
+          <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+            <b>Local demo account</b><br />{DEMO_EMAIL} / {DEMO_PASSWORD}
+            <button type="button" className="ml-2 underline" onClick={() => { setEmail(DEMO_EMAIL); setPassword(DEMO_PASSWORD) }}>Fill in</button>
+          </div>)}
         <form onSubmit={submit} className="space-y-4">
           {mode === 'up' && <Field label="Full name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" />}</Field>}
           <Field label="Email">{(id) => <Input id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />}</Field>

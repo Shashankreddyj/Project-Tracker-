@@ -6,6 +6,9 @@ import { STUB_SQL } from './stub'
 
 const DB_NAME = 'project-tracker-demo'
 const SESSION_KEY = 'demo-session'
+const SEED_FLAG = 'demo-seed-done'
+export const DEMO_EMAIL = 'demo@leads.dev'
+export const DEMO_PASSWORD = 'DemoPass#2027'
 type Res = { data: unknown; error: { message: string; code?: string } | null; count?: number | null }
 const IDENT = /^[a-z_][a-z0-9_]*$/
 
@@ -28,6 +31,20 @@ export function getDb(): Promise<PGlite> {
       if (!sql.includes('create table if not exists public.projects')) throw new Error('demo-schema.sql missing. Run "npm run dev:demo".')
       await db.exec(sql)
     }
+    // Ready-made first account (becomes System Administrator) so the demo can be signed into immediately.
+    const n = await db.query<{ n: number }>(`select count(*)::int as n from auth.users`)
+    if (n.rows[0].n === 0) {
+      const u = await db.query<{ id: string }>(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [DEMO_EMAIL, JSON.stringify({ display_name: 'Demo Admin' })])
+      await db.query(`insert into auth.demo_credentials (user_id, pw_hash) values ($1, $2)`, [u.rows[0].id, await sha(DEMO_PASSWORD)])
+    }
+    // One-time import of the spreadsheet projects/modules into the (persistent) browser database.
+    if (!localStorage.getItem(SEED_FLAG)) {
+      const c = await db.query<{ n: number }>(`select count(*)::int as n from public.projects`)
+      const r = c.rows[0].n === 0 ? await fetch(`${BASE_PATH}/demo-seed.sql`).catch(() => null) : null
+      const sql = r?.ok ? await r.text() : ''
+      if (sql.startsWith('--')) await db.exec(sql)
+      if (sql.startsWith('--') || c.rows[0].n > 0) localStorage.setItem(SEED_FLAG, '1')
+    }
     return db
   })()
   return dbPromise
@@ -35,7 +52,7 @@ export function getDb(): Promise<PGlite> {
 
 export async function resetDemo() {
   try { (await getDb()).close() } catch { /* ignore */ }
-  localStorage.removeItem(SESSION_KEY)
+  localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SEED_FLAG)
   await new Promise<void>((res) => { const r = indexedDB.deleteDatabase(`/pglite/${DB_NAME}`); r.onsuccess = r.onerror = r.onblocked = () => res() })
   location.reload()
 }

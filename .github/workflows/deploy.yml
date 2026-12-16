@@ -30,11 +30,15 @@ jobs:
         run: npm test
       - name: Dependency audit (high severity and above)
         run: npm audit --omit=dev --audit-level=high
-      - name: Require Supabase configuration
+      - name: Choose mode (shared Supabase site, or self-contained demo)
+        id: mode
         run: |
-          if [ -z "$URL" ] || [ -z "$KEY" ]; then
-            echo "::error::Add repository secrets NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions). See README."
-            exit 1
+          if [ -n "$URL" ] && [ -n "$KEY" ]; then
+            echo "demo=0" >> "$GITHUB_OUTPUT"; echo "Building the real site against Supabase."
+          else
+            echo "demo=1" >> "$GITHUB_OUTPUT"
+            echo "::warning::Supabase secrets not set - building the local-database DEMO (data stays in each visitor's browser). Add NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY secrets for the real shared app."
+            cp supabase/schema.sql public/demo-schema.sql
           fi
         env:
           URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -45,10 +49,13 @@ jobs:
           NEXT_PUBLIC_BASE_PATH: /Project-Tracker-
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_DEMO: ${{ steps.mode.outputs.demo == '1' && '1' || '' }}
       - name: Browser smoke test of the built site under the sub-path
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+        env:
+          DEMO: ${{ steps.mode.outputs.demo }}
       - run: touch out/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:

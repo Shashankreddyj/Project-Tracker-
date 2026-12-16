@@ -9,7 +9,16 @@ notifications, audit history, reports/exports, project-scoped team access, and a
   (row-level security, column grants, triggers, security-definer functions) because a static site cannot be trusted.
 * **Live URL:** `https://shashankreddyj.github.io/Project-Tracker-/`
 
-## One-time setup
+## Two ways to run it
+| Mode | When | Data |
+|---|---|---|
+| **Shared app (Supabase)** | The two Supabase secrets exist | One shared database for everyone; real accounts and per-project access |
+| **Self-contained demo** | Secrets are *not* set (the GitHub Pages build falls back to this automatically) | The real `schema.sql` runs as Postgres inside each visitor's browser (PGlite), stored in that browser only. Sign in with `demo@leads.dev` / `DemoPass#2027` or create accounts |
+
+Locally: `npm run dev:demo` (demo) or `npm run dev` (needs `.env.local`). Demo mode is for trying the app; it is not shared between people.
+To import your own project list into the demo, generate `supabase/seed_spreadsheet.sql` (below) before `npm run dev:demo`; it is auto-imported once.
+
+## One-time setup (shared app)
 
 ### 1. Supabase
 1. Create a project at <https://supabase.com>.
