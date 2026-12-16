@@ -30,6 +30,15 @@ jobs:
         run: npm test
       - name: Dependency audit (high severity and above)
         run: npm audit --omit=dev --audit-level=high
+      - name: Require Supabase configuration
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::Add repository secrets NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions). See README."
+            exit 1
+          fi
+        env:
+          URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       - name: Build static site for the /Project-Tracker-/ sub-path
         run: npm run build
         env:
