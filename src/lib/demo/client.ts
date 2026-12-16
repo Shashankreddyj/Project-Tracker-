@@ -37,13 +37,14 @@ export function getDb(): Promise<PGlite> {
       const u = await db.query<{ id: string }>(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [DEMO_EMAIL, JSON.stringify({ display_name: 'Demo Admin' })])
       await db.query(`insert into auth.demo_credentials (user_id, pw_hash) values ($1, $2)`, [u.rows[0].id, await sha(DEMO_PASSWORD)])
     }
-    // One-time import of the spreadsheet projects/modules into the (persistent) browser database.
-    if (!localStorage.getItem(SEED_FLAG)) {
-      const c = await db.query<{ n: number }>(`select count(*)::int as n from public.projects`)
-      const r = c.rows[0].n === 0 ? await fetch(`${BASE_PATH}/demo-seed.sql`).catch(() => null) : null
+    // Import the spreadsheet projects/modules once. Idempotent (existing project codes are skipped), so it is safe
+    // even if some projects were already created by hand. The flag is only set after a successful import, and is
+    // ignored if the imported projects are actually missing (e.g. data reset or a half-initialised database).
+    const imported = await db.query<{ n: number }>(`select count(*)::int as n from public.projects where project_code = 'PRJ-01'`)
+    if (imported.rows[0].n === 0) {
+      const r = await fetch(`${BASE_PATH}/demo-seed.sql`).catch(() => null)
       const sql = r?.ok ? await r.text() : ''
-      if (sql.startsWith('--')) await db.exec(sql)
-      if (sql.startsWith('--') || c.rows[0].n > 0) localStorage.setItem(SEED_FLAG, '1')
+      if (sql.startsWith('--')) { await db.exec(sql); localStorage.setItem(SEED_FLAG, '1') }
     }
     return db
   })()

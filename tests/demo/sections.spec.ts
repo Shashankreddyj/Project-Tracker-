@@ -1,0 +1,42 @@
+import { expect, test } from '@playwright/test'
+
+test('imported spreadsheet data is reflected in every section, even if the "already imported" flag is wrongly set', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('demo-seed-done', '1')) // simulate the stale-flag situation
+  await page.goto('/login/')
+  await page.getByRole('button', { name: 'Fill in' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByText('Portfolio dashboard')).toBeVisible({ timeout: 120_000 })
+
+  await page.goto('/')
+  await expect(page.getByText('39 projects · 577 modules in your authorised scope')).toBeVisible({ timeout: 60_000 })
+  await page.goto('/projects/')
+  await expect(page.getByText('39 records')).toBeVisible()
+  await page.goto('/modules/')
+  await expect(page.getByText('577 records')).toBeVisible({ timeout: 60_000 })
+  await page.goto('/matrix/')
+  await expect(page.getByText('No. of projects using module')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText('Projects', { exact: true }).locator('xpath=following-sibling::p')).toHaveText('39')
+  await page.goto('/reports/?r=portfolio')
+  await expect(page.getByText(/39 rows/)).toBeVisible({ timeout: 60_000 })
+  await page.goto('/gantt/')
+  await expect(page.getByRole('button', { name: /PRJ-01 ·/ })).toBeVisible({ timeout: 60_000 })
+  await page.goto('/tracker/')
+  await expect(page.getByText('Development & Review Tracker')).toBeVisible()
+
+  // a project added now shows up everywhere without any import
+  await page.goto('/projects/')
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByLabel('Project code *').fill('NEW-1')
+  await page.getByLabel('Project name *').fill('Brand new project')
+  await page.getByLabel('Category / type').fill('Brand new industry')
+  await page.getByPlaceholder('Search users…').fill('Demo')
+  await page.getByRole('button', { name: /Demo Admin/ }).click()
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('heading', { name: /NEW-1/ })).toBeVisible()
+  await page.goto('/matrix/')
+  await expect(page.getByRole('button', { name: /Brand new industry/ })).toBeVisible({ timeout: 60_000 })
+  await page.goto('/gantt/')
+  await expect(page.getByRole('button', { name: /NEW-1 ·/ })).toBeVisible({ timeout: 60_000 })
+  await page.goto('/reports/?r=portfolio')
+  await expect(page.getByText(/40 rows/)).toBeVisible({ timeout: 60_000 })
+})
