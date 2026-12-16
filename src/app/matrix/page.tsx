@@ -1,10 +1,10 @@
 'use client'
 import Link from 'next/link'
-import { Suspense, useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Download, Search } from 'lucide-react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Download, Maximize2, Minimize2, Search, ZoomIn } from 'lucide-react'
 import { useModules, useProjects } from '@/lib/data'
 import { useUrlFilters } from '@/components/Filters'
-import { Badge, Button, Card, Empty, ErrorBox, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
+import { Badge, Button, Empty, ErrorBox, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
 import { cn, exportRows } from '@/lib/utils'
 import type { ModuleRow, ProjectRow } from '@/lib/types'
 
@@ -20,7 +20,16 @@ function Inner() {
   const { values: v, set } = useUrlFilters(['q', 'industry', 'cat', 'status'])
   const [collapsedInd, setCollapsedInd] = useState<Record<string, boolean>>({})
   const [collapsedCat, setCollapsedCat] = useState<Record<string, boolean>>({})
+  const [full, setFull] = useState(false)
+  const [zoom, setZoom] = useState(100)
   const [detail, setDetail] = useState<{ project: ProjectRow; col: string; mods: ModuleRow[] } | null>(null)
+
+  useEffect(() => {
+    if (!full) return
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && setFull(false)
+    window.addEventListener('keydown', h); document.body.style.overflow = 'hidden'
+    return () => { window.removeEventListener('keydown', h); document.body.style.overflow = '' }
+  }, [full])
 
   const model = useMemo(() => {
     const ps = (projects.data ?? []).filter((p) => !p.archived_at)
@@ -74,35 +83,43 @@ function Inner() {
 
   return (
     <>
-      <PageHeader title="Industry – Module Matrix" subtitle="Which standard modules each project uses, grouped by industry. It updates automatically as projects and modules are added."
-        actions={<><Button variant="secondary" size="sm" onClick={() => exp('csv')}><Download className="h-4 w-4" />CSV</Button><Button variant="secondary" size="sm" onClick={() => exp('xlsx')}><Download className="h-4 w-4" />Excel</Button></>} />
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {!full && <PageHeader title="Industry – Module Matrix" subtitle="Which standard modules each project uses, grouped by industry. It updates automatically as projects and modules are added."
+        actions={<><Button variant="secondary" size="sm" onClick={() => exp('csv')}><Download className="h-4 w-4" />CSV</Button><Button variant="secondary" size="sm" onClick={() => exp('xlsx')}><Download className="h-4 w-4" />Excel</Button></>} />}
+      {!full && <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         {[['Projects', visibleProjects.length], ['Industries', groups.length], ['Standard modules', visibleCats.reduce((a, c) => a + c.cols.length, 0)], ['Module ticks', totalTicks]].map(([l, n]) => (
           <div key={l as string} className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"><p className="text-xs text-slate-500">{l}</p><p className="text-2xl font-semibold tabular-nums text-emerald-800">{n}</p></div>))}
-      </div>
-      <Card pad={false}>
+      </div>}
+      <div className={full ? 'fixed inset-0 z-50 flex flex-col bg-white' : 'rounded-xl bg-white shadow-sm ring-1 ring-slate-200'}>
         <div className="grid gap-2 border-b border-slate-100 p-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative lg:col-span-2"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><Input aria-label="Search" placeholder="Search a project, client, industry or module…" className="pl-9" value={v.q} onChange={(e) => set('q', e.target.value)} /></div>
           <Select aria-label="Industry" value={v.industry} onChange={(e) => set('industry', e.target.value)}><option value="">All industries</option>{allIndustries.map((i) => <option key={i}>{i}</option>)}</Select>
           <Select aria-label="Module category" value={v.cat} onChange={(e) => set('cat', e.target.value)}><option value="">All module categories</option>{model.catCols.map((c) => <option key={c.cat}>{c.cat}</option>)}</Select>
           <Select aria-label="Module status" value={v.status} onChange={(e) => set('status', e.target.value)}><option value="">Any module status</option>{['Not Started', 'In Progress', 'Blocked', 'In Review', 'Completed', 'On Hold'].map((s) => <option key={s}>{s}</option>)}</Select>
+          <div className="flex items-center gap-2 lg:col-span-5">
+            <label className="flex items-center gap-1.5 text-xs text-slate-600"><ZoomIn className="h-4 w-4" aria-hidden />Zoom
+              <Select aria-label="Zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="!w-24 !py-1 text-xs">{[50, 60, 70, 80, 90, 100, 120].map((z) => <option key={z} value={z}>{z}%</option>)}</Select></label>
+            <Button size="sm" variant="secondary" onClick={() => setCollapsedInd(Object.fromEntries(groups.map(([i]) => [i, true])))}>Collapse industries</Button>
+            <Button size="sm" variant="secondary" onClick={() => setCollapsedInd({})}>Expand industries</Button>
+            <span className="ml-auto text-xs text-slate-400">{visibleProjects.length} projects · {visibleCats.reduce((a, c) => a + c.cols.length, 0)} modules</span>
+            <Button size="sm" onClick={() => setFull((f) => !f)}>{full ? <><Minimize2 className="h-4 w-4" />Exit full screen (Esc)</> : <><Maximize2 className="h-4 w-4" />Full screen</>}</Button>
+          </div>
         </div>
         {visibleProjects.length === 0 || shownCols.length === 0 && visibleCats.length === 0 ? <Empty text="Nothing to show yet. Add projects with modules (set each module's Standard module) and they appear here automatically." /> : (
-          <div className="max-h-[72vh] overflow-auto">
-            <table className="border-separate border-spacing-0 text-[13px]">
+          <div className={cn('overflow-auto', full ? 'min-h-0 flex-1' : 'max-h-[calc(100vh-170px)] min-h-[420px]')}>
+            <table className="border-separate border-spacing-0 text-[13px]" style={{ zoom: zoom / 100 }}>
               <thead>
                 <tr>
-                  <th rowSpan={2} className="sticky left-0 top-0 z-30 min-w-72 border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs uppercase tracking-wide text-slate-500">Project / client</th>
+                  <th rowSpan={2} className="sticky left-0 top-0 z-30 min-w-64 border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs uppercase tracking-wide text-slate-500">Project / client</th>
                   <th rowSpan={2} className="sticky top-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-2 text-center text-xs uppercase text-slate-500">Used</th>
                   {visibleCats.map((c) => (
-                    <th key={c.cat} colSpan={collapsedCat[c.cat] ? 1 : c.cols.length} className="sticky top-0 z-20 border-b border-r border-slate-200 bg-emerald-50 px-2 py-1.5 text-left text-xs font-semibold text-emerald-900">
-                      <button className="flex items-center gap-1" onClick={() => setCollapsedCat((s) => ({ ...s, [c.cat]: !s[c.cat] }))} aria-expanded={!collapsedCat[c.cat]}>
-                        {collapsedCat[c.cat] ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}{c.cat}<span className="font-normal text-emerald-700">({c.cols.length})</span></button></th>))}
+                    <th key={c.cat} colSpan={collapsedCat[c.cat] ? 1 : c.cols.length} style={{ height: 36, maxHeight: 36 }} className="sticky top-0 z-20 h-9 overflow-hidden border-b border-r border-slate-200 bg-emerald-50 px-2 text-left text-xs font-semibold text-emerald-900">
+                      <button title={c.cat} className="flex h-9 w-full items-center gap-1 whitespace-nowrap" onClick={() => setCollapsedCat((s) => ({ ...s, [c.cat]: !s[c.cat] }))} aria-expanded={!collapsedCat[c.cat]}>
+                        {collapsedCat[c.cat] ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}<span className="truncate">{c.cat}</span><span className="font-normal text-emerald-700">({c.cols.length})</span></button></th>))}
                 </tr>
                 <tr>
                   {visibleCats.map((c) => collapsedCat[c.cat]
-                    ? <th key={c.cat} className="sticky top-[34px] z-20 border-b border-r border-slate-200 bg-slate-50 px-2 text-xs font-normal text-slate-400">…</th>
-                    : c.cols.map((col) => <th key={c.cat + col} className="sticky top-[34px] z-20 h-40 w-9 min-w-9 border-b border-r border-slate-200 bg-slate-50 p-0 align-bottom"><span className="block px-1 pb-2 text-left text-xs font-medium text-slate-700 [writing-mode:vertical-rl] rotate-180" title={col}>{col.length > 34 ? col.slice(0, 33) + '…' : col}</span></th>))}
+                    ? <th key={c.cat} className="sticky top-[36px] z-20 border-b border-r border-slate-200 bg-slate-50 px-2 text-xs font-normal text-slate-400">…</th>
+                    : c.cols.map((col) => <th key={c.cat + col} className="sticky top-[36px] z-20 h-36 w-9 min-w-9 border-b border-r border-slate-200 bg-slate-50 p-0 align-bottom"><span className="block px-1 pb-2 text-left text-xs font-medium text-slate-700 [writing-mode:vertical-rl] rotate-180" title={col}>{col.length > 28 ? col.slice(0, 27) + '…' : col}</span></th>))}
                 </tr>
               </thead>
               <tbody>
@@ -117,7 +134,7 @@ function Inner() {
               </tbody>
             </table>
           </div>)}
-      </Card>
+      </div>
       <p className="mt-2 text-xs text-slate-400">A tick means the project has an active module mapped to that standard module (set per module in the module form; if left blank the module's own name is used). Select a tick to see the module(s); select a project name to open it.</p>
 
       <Modal open={!!detail} onClose={() => setDetail(null)} title={detail ? `${detail.project.project_code} · ${detail.col}` : ''}>

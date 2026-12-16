@@ -19,3 +19,4 @@ supabase/DB_PASSWORD_PRIVATE.txt
 scripts/_*.mjs
 scripts/_*.ps1
 .env.local
+supabase/ADMIN_LOGIN_PRIVATE.txt
