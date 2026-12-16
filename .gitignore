@@ -15,3 +15,7 @@ Industry-Module-Matrix*.html
 public/demo-schema.sql
 public/demo-seed.sql
 supabase/SETUP_ALL_PASTE_THIS.sql
+supabase/DB_PASSWORD_PRIVATE.txt
+scripts/_*.mjs
+scripts/_*.ps1
+.env.local

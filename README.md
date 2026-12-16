@@ -18,6 +18,10 @@ notifications, audit history, reports/exports, project-scoped team access, and a
 Locally: `npm run dev:demo` (demo) or `npm run dev` (needs `.env.local`). Demo mode is for trying the app; it is not shared between people.
 To import your own project list into the demo, generate `supabase/seed_spreadsheet.sql` (below) before `npm run dev:demo`; it is auto-imported once.
 
+## Current deployment
+The Pages site is built against the Supabase project `gjogrxckbgukhhjgfmwj` (secrets `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`; the
+publishable key is designed to be public - data is protected by row-level security). Anonymous requests are denied on every table and function.
+
 ## One-time setup (shared app)
 
 ### 1. Supabase
