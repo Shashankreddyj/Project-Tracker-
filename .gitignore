@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+Project_and_Module_Tracking_System_PRD.docx
+Project_Master_Repository_Consolidated*.xlsx
+test-results
+supabase/seed_spreadsheet.sql
