@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 const STUB = `
@@ -269,7 +269,8 @@ describe('attachments & audit integrity', () => {
   })
 })
 
-describe('optional spreadsheet seed', () => {
+// The seed holds private client data and is git-ignored, so it only exists on the owner's machine.
+describe.skipIf(!existsSync('supabase/seed_spreadsheet.sql'))('optional spreadsheet seed', () => {
   it('loads cleanly into the schema, is re-runnable, and is invisible to non-members', async () => {
     await db.exec(`reset role; select set_config('request.jwt.claims', '{}', false);`) // like the SQL editor: no signed-in user
     await db.exec(readFileSync('supabase/seed_spreadsheet.sql', 'utf8'))
