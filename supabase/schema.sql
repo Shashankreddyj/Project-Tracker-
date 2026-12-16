@@ -93,6 +93,7 @@ create table if not exists public.modules (
   check (baseline_start is null or baseline_end is null or baseline_start <= baseline_end),
   check (forecast_start is null or forecast_end is null or forecast_start <= forecast_end)
 );
+alter table public.modules add column if not exists standard_module text check (length(standard_module) <= 200);
 create index if not exists modules_project_idx on public.modules (project_id);
 
 create table if not exists public.milestones (
@@ -635,7 +636,8 @@ select m.id, m.project_id, p.project_code, p.name as project_name, m.module_code
   case when m.forecast_end is not null and m.baseline_end is not null then m.forecast_end - m.baseline_end end as variance_days,
   (m.status <> 'Completed' and m.forecast_end < current_date) as is_overdue,
   (m.status <> 'Completed' and m.forecast_end between current_date and current_date + s.warning_days) as due_soon,
-  (m.status in ('In Progress','In Review','Blocked') and m.last_update_at < now() - make_interval(days => s.update_cadence_days)) as update_overdue
+  (m.status in ('In Progress','In Review','Blocked') and m.last_update_at < now() - make_interval(days => s.update_cadence_days)) as update_overdue,
+  m.standard_module
 from public.modules m
 join public.projects p on p.id = m.project_id
 cross join public.app_settings s
@@ -943,7 +945,7 @@ grant update (project_code, name, description, category, client_or_unit, owner_i
   simple_initiative, require_client_approval, archived_at, change_reason) on public.projects to authenticated;
 grant insert, update, delete on public.project_members to authenticated;
 grant insert on public.modules to authenticated;
-grant update (module_code, name, description, category, owner_id, status, progress_percent, weight, is_critical,
+grant update (module_code, name, description, category, standard_module, owner_id, status, progress_percent, weight, is_critical,
   baseline_start, baseline_end, forecast_start, forecast_end, actual_start, actual_finish, blocker_reason, hold_reason,
   latest_update, next_checkpoint, archived_at, change_reason) on public.modules to authenticated;
 grant insert, update, delete on public.milestones to authenticated;

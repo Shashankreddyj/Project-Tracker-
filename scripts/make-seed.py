@@ -39,7 +39,7 @@ for row in raw[1:]:
     pr = row.get(0, '')
     m = re.match(r'(PRJ-\d+)\s+(.*)', pr)
     if not m or not row.get(2): continue
-    mods.setdefault(m.group(1), []).append({'name': row[2], 'category': re.sub(r'^\d+\s+', '', row.get(5, '')) or None, 'flow': row.get(9) or None})
+    mods.setdefault(m.group(1), []).append({'name': row[2], 'category': re.sub(r'^\d+\s+', '', row.get(5, '')) or None, 'std': row.get(6) or None, 'flow': row.get(9) or None})
     meta.setdefault(m.group(1), {'title': m.group(2).strip()})
 
 q = lambda s: 'null' if s is None or s == '' else "'" + s.replace("'", "''") + "'"
@@ -52,7 +52,7 @@ for code in sorted(meta):
     client = title.split(' – ', 1)[0] if ' – ' in title else None
     lines.append(f"insert into public.projects (project_code, name, description, category, client_or_unit) values ({q(code)}, {q(name[:200])}, {q(mm.get('Description') or mm.get('Project'))}, {q(mm.get('Industry'))}, {q(client)}) on conflict do nothing;")
     for n, mo in enumerate(mods.get(code, []), 1):
-        lines.append(f"insert into public.modules (project_id, module_code, name, description, category) select id, {q('M%02d' % n)}, {q(mo['name'][:200])}, {q(mo['flow'])}, {q(mo['category'])} from public.projects where lower(project_code) = lower({q(code)}) on conflict do nothing;")
+        lines.append(f"insert into public.modules (project_id, module_code, name, description, category, standard_module) select id, {q('M%02d' % n)}, {q(mo['name'][:200])}, {q(mo['flow'])}, {q(mo['category'])}, {q(mo['std'])} from public.projects where lower(project_code) = lower({q(code)}) on conflict do nothing;")
 lines.append('commit;')
 open('supabase/seed_spreadsheet.sql', 'w', encoding='utf8').write('\n'.join(lines) + '\n')
 print(len(meta), 'projects,', sum(len(v) for v in mods.values()), 'modules')

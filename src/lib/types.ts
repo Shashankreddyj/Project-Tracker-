@@ -27,6 +27,7 @@ export interface ModuleRow {
   actual_start: string | null; actual_finish: string | null; blocker_reason: string | null; hold_reason: string | null
   latest_update: string | null; next_checkpoint: string | null; status_changed_at: string; last_update_at: string
   archived_at: string | null; variance_days: number | null; is_overdue: boolean; due_soon: boolean; update_overdue: boolean
+  standard_module: string | null
 }
 export interface DevItemRow {
   id: string; project_id: string; project_code: string; project_name: string; seq: number; module_id: string; module_name: string

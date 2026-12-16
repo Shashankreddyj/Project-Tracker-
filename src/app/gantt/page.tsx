@@ -11,14 +11,14 @@ import type { ModuleRow } from '@/lib/types'
 function Inner() {
   const { profile, isPM } = useAuth()
   const projects = useProjects(); const modules = useModules(); const milestones = useMilestones(); const items = useItems()
-  const { values: v, set } = useUrlFilters(['project', 'status', 'health', 'owner', 'mstatus', 'from', 'to', 'mine'])
+  const { values: v, set } = useUrlFilters(['project', 'status', 'health', 'owner', 'mstatus', 'from', 'to', 'mine', 'industry'])
   const canP = useCallback((pid: string) => isPM(pid), [isPM])
   const canM = useCallback((m: ModuleRow) => isPM(m.project_id) || m.owner_id === profile?.id, [isPM, profile])
 
   const owners = [...new Set((projects.data ?? []).map((p) => p.owner_name).filter(Boolean))] as string[]
   const mods = useMemo(() => (modules.data ?? []).filter((m) => (!v.mstatus || m.status === v.mstatus) && (!v.mine || m.owner_id === profile?.id)), [modules.data, v, profile])
   const projs = useMemo(() => (projects.data ?? []).filter((p) => !p.archived_at &&
-    (!v.project || p.id === v.project) && (!v.status || p.lifecycle_status === v.status) && (!v.health || p.health === v.health) && (!v.owner || p.owner_name === v.owner) &&
+    (!v.project || p.id === v.project) && (!v.industry || (p.category ?? 'Other / unassigned industry') === v.industry) && (!v.status || p.lifecycle_status === v.status) && (!v.health || p.health === v.health) && (!v.owner || p.owner_name === v.owner) &&
     (!v.from || (p.forecast_end ?? '9999') >= v.from) && (!v.to || (p.forecast_start ?? p.baseline_start ?? '0000') <= v.to) &&
     (!v.mine || mods.some((m) => m.project_id === p.id))), [projects.data, v, mods])
   const ids = new Set(projs.map((p) => p.id))
@@ -29,8 +29,9 @@ function Inner() {
     <>
       <PageHeader title="Gantt / Timeline" subtitle={v.project ? 'Project Gantt' : v.mine ? 'My assigned work' : 'Company portfolio Gantt — expand a project to see its modules'} />
       <Card className="mb-4">
-        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-8">
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-9">
           <Select aria-label="Project" value={v.project} onChange={(e) => set('project', e.target.value)} className="lg:col-span-2"><option value="">All projects (portfolio)</option>{(projects.data ?? []).filter((p) => !p.archived_at).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.name}</option>)}</Select>
+          <Select aria-label="Industry" value={v.industry} onChange={(e) => set('industry', e.target.value)}><option value="">Any industry</option>{[...new Set((projects.data ?? []).map((p) => p.category ?? 'Other / unassigned industry'))].sort().map((s) => <option key={s}>{s}</option>)}</Select>
           <Select aria-label="Project status" value={v.status} onChange={(e) => set('status', e.target.value)}><option value="">Any project status</option>{PROJECT_STATUSES.map((s) => <option key={s}>{s}</option>)}</Select>
           <Select aria-label="Health" value={v.health} onChange={(e) => set('health', e.target.value)}><option value="">Any health</option>{HEALTHS.map((s) => <option key={s}>{s}</option>)}</Select>
           <Select aria-label="Owner" value={v.owner} onChange={(e) => set('owner', e.target.value)}><option value="">Any owner</option>{owners.map((s) => <option key={s}>{s}</option>)}</Select>

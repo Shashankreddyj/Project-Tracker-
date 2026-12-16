@@ -125,6 +125,12 @@ describe('modules & business rules', () => {
     const a = await ok('pm', `select field_name, old_value, new_value from audit_log where entity_type='module' and field_name='forecast_end'`)
     expect(a[0].new_value).toContain('2027-04-30')
   })
+  it('standard_module feeds the matrix: set by the PM, exposed in module_overview, not editable by the owner', async () => {
+    await ok('pm', `update modules set standard_module='User Management & Access', category='Administration' where id=$1`, [MOD])
+    const r = (await ok('dev', `select standard_module, category from module_overview where id=$1`, [MOD]))[0]
+    expect(r).toEqual({ standard_module: 'User Management & Access', category: 'Administration' })
+    await fails('dev', `update modules set standard_module='Hijack' where id=$1`, [MOD], /Not found or not authorised/)
+  })
   it('requires a reason to re-baseline', async () => {
     await fails('pm', `update modules set baseline_end='2027-04-30' where id=$1`, [MOD], /reason is required/)
     await ok('pm', `update modules set baseline_end='2027-04-30', change_reason='Client approved scope change' where id=$1`, [MOD])

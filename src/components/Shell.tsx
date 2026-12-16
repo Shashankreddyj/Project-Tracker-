@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, BarChart3, FolderKanban, GanttChartSquare, GitPullRequestArrow, LayoutDashboard, LogOut, Puzzle, Settings, FileBarChart, Briefcase } from 'lucide-react'
+import { Grid3x3, Bell, BarChart3, FolderKanban, GanttChartSquare, GitPullRequestArrow, LayoutDashboard, LogOut, Puzzle, Settings, FileBarChart, Briefcase } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { isConfigured, supabase } from '@/lib/supabase'
 import { cn } from '@/lib/utils'
@@ -14,6 +14,7 @@ const NAV = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/projects', label: 'Projects', icon: FolderKanban },
   { href: '/modules', label: 'Modules', icon: Puzzle },
+  { href: '/matrix', label: 'Module Matrix', icon: Grid3x3 },
   { href: '/tracker', label: 'Dev & Review', icon: GitPullRequestArrow },
   { href: '/gantt', label: 'Gantt / Timeline', icon: GanttChartSquare },
   { href: '/reports', label: 'Reports', icon: FileBarChart },

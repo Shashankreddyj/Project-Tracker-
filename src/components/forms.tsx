@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { friendlyError, must, supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
-import { useMembers } from '@/lib/data'
+import { useMembers, useModules } from '@/lib/data'
 import type { DevItemRow, ModuleRow, ProjectRow } from '@/lib/types'
 import { ITEM_TYPES, MODULE_STATUSES, PRIORITIES, PROJECT_STATUSES, HEALTHS } from '@/lib/utils'
 import { Button, ErrorBox, Field, Input, Modal, Select, Textarea, toast, errMsg } from './ui'
@@ -138,17 +138,17 @@ export function ProjectFormModal({ open, onClose, project }: { open: boolean; on
 }
 
 export function ModuleFormModal({ open, onClose, projectId, module }: { open: boolean; onClose: () => void; projectId: string; module?: ModuleRow }) {
-  const inv = useInvalidate(); const { isPM, profile } = useAuth(); const members = useMembers(projectId)
+  const inv = useInvalidate(); const { isPM, profile } = useAuth(); const members = useMembers(projectId); const allMods = useModules()
   const editing = !!module; const pm = isPM(projectId); const isOwner = module?.owner_id === profile?.id
-  const [f, setF] = useState({ module_code: '', name: '', description: '', category: '', owner_id: '', weight: '1', is_critical: false, baseline_start: '', baseline_end: '', forecast_start: '', forecast_end: '', status: 'Not Started', progress_percent: '0', blocker_reason: '', hold_reason: '', latest_update: '', next_checkpoint: '', change_reason: '' })
+  const [f, setF] = useState({ module_code: '', name: '', description: '', category: '', standard_module: '', owner_id: '', weight: '1', is_critical: false, baseline_start: '', baseline_end: '', forecast_start: '', forecast_end: '', status: 'Not Started', progress_percent: '0', blocker_reason: '', hold_reason: '', latest_update: '', next_checkpoint: '', change_reason: '' })
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) return
     setErr(null)
-    if (module) setF({ module_code: module.module_code, name: module.name, description: module.description ?? '', category: module.category ?? '', owner_id: module.owner_id ?? '', weight: String(module.weight), is_critical: module.is_critical,
+    if (module) setF({ module_code: module.module_code, name: module.name, description: module.description ?? '', category: module.category ?? '', standard_module: module.standard_module ?? '', owner_id: module.owner_id ?? '', weight: String(module.weight), is_critical: module.is_critical,
       baseline_start: module.baseline_start ?? '', baseline_end: module.baseline_end ?? '', forecast_start: module.forecast_start ?? '', forecast_end: module.forecast_end ?? '', status: module.status, progress_percent: String(module.progress_percent),
       blocker_reason: module.blocker_reason ?? '', hold_reason: module.hold_reason ?? '', latest_update: module.latest_update ?? '', next_checkpoint: module.next_checkpoint ?? '', change_reason: '' })
-    else setF((x) => ({ ...x, module_code: '', name: '', description: '', category: '', owner_id: '', status: 'Not Started', progress_percent: '0', change_reason: '' }))
+    else setF((x) => ({ ...x, module_code: '', name: '', description: '', category: '', standard_module: '', owner_id: '', status: 'Not Started', progress_percent: '0', change_reason: '' }))
   }, [open, module])
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
   const owners = (members.data ?? []).filter((m) => ['project_manager', 'developer'].includes(m.role))
@@ -166,7 +166,7 @@ export function ModuleFormModal({ open, onClose, projectId, module }: { open: bo
         const r = await supabase.from('modules').update(ownerFields).eq('id', module!.id)
         if (r.error) throw new Error(friendlyError(r.error))
       } else {
-        const body = { module_code: f.module_code.trim(), name: f.name.trim(), description: nul(f.description), category: nul(f.category), owner_id: f.owner_id || null,
+        const body = { module_code: f.module_code.trim(), name: f.name.trim(), description: nul(f.description), category: nul(f.category), standard_module: nul(f.standard_module), owner_id: f.owner_id || null,
           weight: Number(f.weight), is_critical: f.is_critical, baseline_start: nul(f.baseline_start), baseline_end: nul(f.baseline_end), ...ownerFields }
         const r = editing ? await supabase.from('modules').update(body).eq('id', module!.id)
           : await supabase.from('modules').insert({ project_id: projectId, ...body, forecast_start: body.forecast_start ?? body.baseline_start, forecast_end: body.forecast_end ?? body.baseline_end })
@@ -186,7 +186,8 @@ export function ModuleFormModal({ open, onClose, projectId, module }: { open: bo
         <Field label="Scope description">{(id) => <Textarea id={id} value={f.description} onChange={(e) => set('description', e.target.value)} disabled={lockStruct} />}</Field>
         <Row>
           <Field label="Owner (delivery lead)">{(id) => <Select id={id} value={f.owner_id} onChange={(e) => set('owner_id', e.target.value)} disabled={lockStruct}><option value="">— none —</option>{owners.map((m) => <option key={m.user_id} value={m.user_id}>{m.profiles?.display_name}</option>)}</Select>}</Field>
-          <Field label="Category">{(id) => <Input id={id} value={f.category} onChange={(e) => set('category', e.target.value)} disabled={lockStruct} />}</Field>
+          <Field label="Category" hint="Column group in the Module Matrix">{(id) => <Input id={id} value={f.category} onChange={(e) => set('category', e.target.value)} disabled={lockStruct} />}</Field>
+          <Field label="Standard module" hint="Ticks this module in the Module Matrix">{(id) => <><Input id={id} list="stdmods" value={f.standard_module} onChange={(e) => set('standard_module', e.target.value)} disabled={lockStruct} placeholder="Defaults to the module name" /><datalist id="stdmods">{[...new Set((allMods.data ?? []).map((m) => m.standard_module).filter(Boolean))].map((c) => <option key={c} value={c as string} />)}</datalist></>}</Field>
           <Field label="Weight" hint="Used in the weighted project progress">{(id) => <Input id={id} type="number" min="0.1" step="0.1" value={f.weight} onChange={(e) => set('weight', e.target.value)} disabled={lockStruct} />}</Field>
           <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.is_critical} disabled={lockStruct} onChange={(e) => set('is_critical', e.target.checked)} />Critical module</label>
         </Row>
