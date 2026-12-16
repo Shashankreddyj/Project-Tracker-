@@ -14,3 +14,4 @@ Industry-Module-Matrix*.html
 *.docx
 public/demo-schema.sql
 public/demo-seed.sql
+supabase/SETUP_ALL_PASTE_THIS.sql
