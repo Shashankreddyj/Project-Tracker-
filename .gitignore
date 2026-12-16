@@ -12,3 +12,5 @@ supabase/seed_spreadsheet.sql
 Industry-Module-Matrix*.html
 *.xlsx
 *.docx
+public/demo-schema.sql
+public/demo-seed.sql

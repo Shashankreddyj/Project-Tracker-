@@ -1,15 +1,22 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-export const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
+import { BASE_PATH } from './base'
+import { createDemoClient } from './demo/client'
+
+export { BASE_PATH }
+/** Local-only demo: the real schema runs in browser Postgres (see src/lib/demo). Never enabled in the deployed build. */
+export const isDemo = process.env.NEXT_PUBLIC_DEMO === '1'
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
-export const isConfigured = Boolean(url && key)
+export const isConfigured = isDemo || Boolean(url && key)
 
 // A placeholder URL keeps the static build working before keys are supplied; the UI shows a setup notice instead.
-export const supabase: SupabaseClient = createClient(url || 'http://localhost:54321', key || 'missing-key', {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
-})
+export const supabase: SupabaseClient = isDemo
+  ? (createDemoClient() as unknown as SupabaseClient)
+  : createClient(url || 'http://localhost:54321', key || 'missing-key', {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
+    })
 
 export function appUrl(path = '/'): string {
   return `${window.location.origin}${BASE_PATH}${path}`

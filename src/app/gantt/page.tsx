@@ -29,7 +29,7 @@ function Inner() {
     <>
       <PageHeader title="Gantt / Timeline" subtitle={v.project ? 'Project Gantt' : v.mine ? 'My assigned work' : 'Company portfolio Gantt — expand a project to see its modules'} />
       <Card className="mb-4">
-        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-9">
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           <Select aria-label="Project" value={v.project} onChange={(e) => set('project', e.target.value)} className="lg:col-span-2"><option value="">All projects (portfolio)</option>{(projects.data ?? []).filter((p) => !p.archived_at).map((p) => <option key={p.id} value={p.id}>{p.project_code} · {p.name}</option>)}</Select>
           <Select aria-label="Industry" value={v.industry} onChange={(e) => set('industry', e.target.value)}><option value="">Any industry</option>{[...new Set((projects.data ?? []).map((p) => p.category ?? 'Other / unassigned industry'))].sort().map((s) => <option key={s}>{s}</option>)}</Select>
           <Select aria-label="Project status" value={v.status} onChange={(e) => set('status', e.target.value)}><option value="">Any project status</option>{PROJECT_STATUSES.map((s) => <option key={s}>{s}</option>)}</Select>

@@ -5,7 +5,8 @@ import { useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Grid3x3, Bell, BarChart3, FolderKanban, GanttChartSquare, GitPullRequestArrow, LayoutDashboard, LogOut, Puzzle, Settings, FileBarChart, Briefcase } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
-import { isConfigured, supabase } from '@/lib/supabase'
+import { isConfigured, isDemo, supabase } from '@/lib/supabase'
+import { loadSeed, resetDemo } from '@/lib/demo/client'
 import { cn } from '@/lib/utils'
 import { Spinner } from './ui'
 
@@ -39,7 +40,7 @@ export function Shell({ children }: { children: ReactNode }) {
   })
 
   if (!isConfigured) return <SetupNotice />
-  if (isPublic) return <>{children}</>
+  if (isPublic) return <>{isDemo && <DemoBanner />}{children}</>
   if (loading || !session || !profile) return <div className="grid min-h-screen place-items-center"><Spinner /></div>
   if (!profile.active) return <div className="grid min-h-screen place-items-center p-6 text-center"><div><p className="font-semibold">Your account is disabled.</p><button className="mt-3 text-indigo-600 underline" onClick={signOut}>Sign out</button></div></div>
 
@@ -47,7 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const active = (h: string) => (h === '/' ? path === '/' : path === h || path.startsWith(h + '/') || (h === '/projects' && path === '/project') || (h === '/modules' && path === '/module') || (h === '/tracker' && path === '/item'))
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen flex-col">{isDemo && <DemoBanner />}<div className="flex min-h-0 flex-1">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-slate-900 p-4 text-slate-300 md:flex">
         <div className="mb-6 flex items-center gap-2 px-2 text-white">
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-500"><BarChart3 className="h-4 w-4" /></span>
@@ -87,6 +88,16 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 md:p-6">{children}</main>
       </div>
+    </div></div>
+  )
+}
+
+function DemoBanner() {
+  return (
+    <div className="no-print flex flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-amber-100 px-3 py-1.5 text-xs text-amber-900">
+      <span><b>Local demo mode</b> — the real database rules run in this browser; data is stored only here and is not shared.</span>
+      <button className="underline" onClick={async () => { try { await loadSeed(); location.reload() } catch (e) { alert(e instanceof Error ? e.message : 'Failed') } }}>Load spreadsheet sample</button>
+      <button className="underline" onClick={() => { if (confirm('Delete all demo data in this browser?')) resetDemo() }}>Reset demo data</button>
     </div>
   )
 }
