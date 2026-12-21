@@ -181,10 +181,11 @@ function Inner() {
       setMxH((old) => (Math.abs(old - h) > 1 ? h : old)); setMode((m) => m)
     }
     measure()
-    const ro = new ResizeObserver(measure); if (rootRef.current) ro.observe(rootRef.current)
-    window.addEventListener('resize', measure)
-    const t = setTimeout(measure, 300)
-    return () => { ro.disconnect(); window.removeEventListener('resize', measure); clearTimeout(t) }
+    // content above the matrix (app header, banner, wrapped filters) can shift it without changing its own size: watch the whole page too
+    const ro = new ResizeObserver(measure); if (rootRef.current) ro.observe(rootRef.current); ro.observe(document.body)
+    window.addEventListener('resize', measure); window.addEventListener('load', measure)
+    const timers = [60, 300, 900, 2000].map((ms) => setTimeout(measure, ms))
+    return () => { ro.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('load', measure); timers.forEach(clearTimeout) }
   }, [view, full, ready, R.length === 0])
 
   // row + column crosshair: hovering a cell highlights its whole column header and cells
