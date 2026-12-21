@@ -26,6 +26,10 @@ for c in D['cats']:
     for k, m in enumerate(c['mods']):
         n += 1
         L.append(f"insert into public.standard_modules (name, category, sort_order, absorbs) values ({q(m['n'])}, {q(c['n'])}, {n}, {q(json.dumps(m['old'], ensure_ascii=False))}::jsonb) on conflict (name) do update set category = excluded.category, sort_order = excluded.sort_order, absorbs = excluded.absorbs;")
+# the workbook and the HTML name a few modules differently; align the imported modules to the HTML catalogue
+ALIAS = {'Reports, Dashboards & Analytics': ('Analytics', '17 Analytics')}
+for old, (new, cat) in ALIAS.items():
+    L.append(f"update public.modules set standard_module = {q(new)}, category = {q(cat)} where standard_module = {q(old)};")
 seen = set()
 for p in D['projects']:
     seen.add(p['id'])

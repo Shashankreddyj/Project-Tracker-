@@ -1,9 +1,9 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Grid3x3, Bell, BarChart3, FolderKanban, GanttChartSquare, GitPullRequestArrow, LayoutDashboard, LogOut, Puzzle, Settings, FileBarChart, Briefcase } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Grid3x3, Bell, BarChart3, FolderKanban, GanttChartSquare, GitPullRequestArrow, LayoutDashboard, LogOut, Puzzle, Settings, FileBarChart, Briefcase } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { isConfigured, isDemo, supabase } from '@/lib/supabase'
 import { loadSeed, resetDemo } from '@/lib/demo/client'
@@ -26,6 +26,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter()
   const { session, profile, loading, isAdmin, isClient, signOut } = useAuth()
   const isPublic = PUBLIC.includes(path)
+  const [mini, setMini] = useState(false)
+  useEffect(() => { try { setMini(localStorage.getItem('sidebar-mini') === '1') } catch { /* ignore */ } }, [])
+  const toggleMini = () => setMini((m) => { try { localStorage.setItem('sidebar-mini', m ? '0' : '1') } catch { /* ignore */ } return !m })
 
   useEffect(() => {
     if (loading || !isConfigured) return
@@ -49,24 +52,26 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col">{isDemo && <DemoBanner />}<div className="flex min-h-0 flex-1">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-slate-900 p-4 text-slate-300 md:flex">
-        <div className="mb-6 flex items-center gap-2 px-2 text-white">
+      <aside className={cn('sticky top-0 hidden h-screen shrink-0 flex-col bg-slate-900 p-4 text-slate-300 transition-[width] duration-200 md:flex', mini ? 'w-[72px] items-center px-2' : 'w-60')}>
+        <div className={cn('mb-6 flex items-center gap-2 text-white', mini ? 'flex-col' : 'px-2')}>
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-500"><BarChart3 className="h-4 w-4" /></span>
-          <span className="font-semibold leading-tight">Project<br /><span className="text-xs font-normal text-slate-400">& Module Tracker</span></span>
+          {!mini && <span className="font-semibold leading-tight">Project<br /><span className="text-xs font-normal text-slate-400">& Module Tracker</span></span>}
         </div>
-        <nav className="flex-1 space-y-1" aria-label="Main">
+        <nav className="w-full flex-1 space-y-1" aria-label="Main">
           {nav.map((n) => (
-            <Link key={n.href} href={n.href} className={cn('flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition', active(n.href) ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white')}>
-              <n.icon className="h-4 w-4" aria-hidden />{n.label}
+            <Link key={n.href} href={n.href} title={n.label} aria-label={n.label} className={cn('flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition', mini && 'justify-center', active(n.href) ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white')}>
+              <n.icon className="h-4 w-4 shrink-0" aria-hidden />{!mini && n.label}
             </Link>
           ))}
           {isAdmin && (
             <Link href="/admin" className={cn('mt-4 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition', path.startsWith('/admin') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white')}>
-              <Settings className="h-4 w-4" aria-hidden />Administration
+              <Settings className="h-4 w-4 shrink-0" aria-hidden />{!mini && 'Administration'}
             </Link>
           )}
         </nav>
-        <div className="border-t border-slate-800 pt-3 text-xs">
+        <button type="button" onClick={toggleMini} className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-white" title={mini ? 'Expand the menu' : 'Collapse the menu to get more room'} aria-label={mini ? 'Expand the menu' : 'Collapse the menu'}>
+          {mini ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" />Collapse menu</>}</button>
+        <div className={cn('border-t border-slate-800 pt-3 text-xs', mini && 'hidden')}>
           <p className="truncate font-medium text-white">{profile.display_name}</p>
           <p className="truncate text-slate-400">{profile.email}</p>
           <p className="mt-0.5 text-slate-500">{isAdmin ? 'System administrator' : isClient ? 'Client reviewer' : 'Team member'}</p>
